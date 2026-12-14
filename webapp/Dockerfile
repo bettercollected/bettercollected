@@ -1,7 +1,7 @@
 # Install dependencies only when needed
 # Node 26 LTS, pinned by the digest of the multi-arch index (amd64 + arm64). To move
 # to a newer 26.x: `docker buildx imagetools inspect node:<version>-alpine`.
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS base
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS base
 # Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
 #RUN apk add --no-cache libc6-compat
 WORKDIR /app
