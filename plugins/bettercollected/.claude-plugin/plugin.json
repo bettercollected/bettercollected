@@ -1,7 +1,7 @@
 {
   "name": "bettercollected",
   "displayName": "bettercollected",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
   "author": {
     "name": "Sireto B.V.",
@@ -9,6 +9,9 @@
   },
   "homepage": "https://bettercollected.com",
   "privacyPolicyUrl": "https://bettercollected.com/privacy-policy/",
+  "termsOfServiceUrl": "https://bettercollected.com/terms-of-service/",
+  "supportUrl": "https://github.com/bettercollected/bettercollected/issues",
+  "documentationUrl": "https://github.com/bettercollected/bettercollected/blob/develop/plugins/bettercollected/README.md",
   "repository": "https://github.com/bettercollected/bettercollected",
   "license": "Apache-2.0",
   "keywords": ["forms", "surveys", "privacy", "gdpr", "consent", "mcp"],
