@@ -64,7 +64,7 @@
         "dayjs": "^1.11.23",
         "elastic-apm-node": "^4.19.0",
         "file-type": "^22.3.0",
-        "framer-motion": "^14.13.0",
+        "framer-motion": "^15.0.2",
         "html-react-parser": "^6.1.12",
         "html2canvas": "^1.4.1",
         "i18next": "^27.2.12",
