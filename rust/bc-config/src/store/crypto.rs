@@ -106,7 +106,7 @@ pub fn derive_from_master(master: &[u8], purpose: &str, context: Option<&str>) -
 
 fn mac_hex(key: &Key, message: &[u8]) -> String {
     // HMAC accepts a key of any length
-    let Ok(mut mac) = <Hmac<Sha256> as Mac>::new_from_slice(key) else {
+    let Ok(mut mac) = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key) else {
         return String::new();
     };
     mac.update(message);

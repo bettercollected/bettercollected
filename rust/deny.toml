@@ -12,7 +12,7 @@ unmaintained = "workspace"
 # upgrade or replace the crate instead.
 ignore = [
     # chrono is unmaintained (not vulnerable) and has no maintained release.
-    # bc-db and sqlx 0.8's `chrono` feature use it; moving to `time` or `jiff`
+    # bc-db and sqlx's `chrono` feature use it; moving to `time` or `jiff`
     # is tracked in #1585. Remove this entry when that lands.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fixed release; migration to time/jiff tracked in #1585" },
 ]

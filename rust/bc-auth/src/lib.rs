@@ -120,7 +120,11 @@ pub fn decode_with_ring(token: &str, ring: &KeyRing) -> Option<Map<String, Value
     // PyJWT does not require `exp`; it checks it when present
     validation.required_spec_claims.clear();
     for member in ring.members() {
-        let key = DecodingKey::from_secret(member.as_bytes());
+        // refused only for an empty secret (the config never holds one): a
+        // member that cannot be a key verifies nothing
+        let Ok(key) = DecodingKey::from_secret(member.as_bytes()) else {
+            continue;
+        };
         match decode::<Value>(token, &key, &validation) {
             Ok(data) => {
                 let Value::Object(claims) = data.claims else {
@@ -313,7 +317,7 @@ mod tests {
         encode(
             &Header::new(alg),
             &claims,
-            &EncodingKey::from_secret(secret.as_bytes()),
+            &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
         )
         .unwrap()
     }
@@ -357,7 +361,7 @@ mod tests {
         let signature = secret.map_or_else(String::new, |s| {
             jsonwebtoken::crypto::sign(
                 input.as_bytes(),
-                &EncodingKey::from_secret(s.as_bytes()),
+                &EncodingKey::from_secret(s.as_bytes()).unwrap(),
                 Algorithm::HS256,
             )
             .unwrap()

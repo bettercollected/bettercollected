@@ -3,7 +3,7 @@
 //! (HMAC-SHA-1, 6 digits, 30-second step, one step of drift) and the unkeyed
 //! SHA-256 of a recovery code bound to its user.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use subtle::ConstantTimeEq;
 
