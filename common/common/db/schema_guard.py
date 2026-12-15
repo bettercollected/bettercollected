@@ -261,6 +261,8 @@ class AuxiliarySchema:
     present: Callable[[AsyncConnection], Awaitable[bool]]
     apply: Callable[[str], Awaitable[bool]]
     fix: str = ""
+    # A present schema this release cannot use: returns the problem, or None.
+    mismatch: Optional[Callable[[AsyncConnection], Awaitable[Optional[str]]]] = None
 
     def missing_message(self) -> str:
         fix = f"{self.fix} Or set" if self.fix else "Set"
@@ -444,6 +446,10 @@ async def ensure_schema_ready(
             for aux in needed_aux:
                 if not await aux.present(conn):
                     problems.append(aux.missing_message())
+                elif aux.mismatch is not None:
+                    problem = await aux.mismatch(conn)
+                    if problem:
+                        problems.append(problem)
     if problems:
         raise SchemaNotReady(
             "refusing to start: the database schema does not match this release.\n  "

@@ -31,6 +31,12 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # A new procrastinate minor can change the job queue's schema, which
+      # backend.jobs.schema creates once and never migrates (3.12 broke 5.3.0,
+      # #1593). Upgrade it by hand, together with its schema migrations.
+      - dependency-name: "procrastinate"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     labels: ["dependencies", "python"]
 
   # Rust workspace

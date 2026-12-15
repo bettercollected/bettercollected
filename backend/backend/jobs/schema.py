@@ -149,6 +149,56 @@ async def queue_table_present(conn: AsyncConnection) -> bool:
     return found is not None
 
 
+# a queue function as procrastinate's queries call it, e.g. procrastinate_fetch_job_v2(
+_CALLED_FUNCTION = re.compile(r"\b(procrastinate_[a-z0-9_]+_v[0-9]+)\s*\(")
+
+
+def library_functions() -> tuple[str, ...]:
+    """The queue functions the installed procrastinate calls, read from its own
+    queries, so the check follows the library without a list kept here."""
+    from procrastinate import sql
+
+    found: set[str] = set()
+    for query in sql.queries.values():
+        found.update(_CALLED_FUNCTION.findall(query))
+    return tuple(sorted(found))
+
+
+async def queue_mismatch(conn: AsyncConnection) -> str | None:
+    """None when the queue in ``jobs`` has every function the installed
+    procrastinate calls; otherwise why this release cannot use it. Such a queue
+    was made by another procrastinate version: an older one whose migrations were
+    never applied (``apply_schema`` creates the queue once and never migrates it),
+    or a newer one whose schema dropped functions this version still calls.
+    Without this check the first job queued fails with ``UndefinedFunction``."""
+    wanted = library_functions()
+    found = await conn.scalars(
+        text(
+            "SELECT p.proname FROM pg_catalog.pg_proc p"
+            " JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace"
+            " WHERE n.nspname = 'jobs' AND p.proname = ANY(:names)"
+        ),
+        {"names": list(wanted)},
+    )
+    missing = sorted(set(wanted) - set(found.all()))
+    if not missing:
+        return None
+    return (
+        "schema 'jobs' holds a job queue made by another procrastinate version than "
+        f"this release's ({_procrastinate_version()}): it lacks {', '.join(missing)}. "
+        "With no job waiting in it, recreate the queue: as the database superuser, "
+        "DROP SCHEMA jobs CASCADE; CREATE SCHEMA jobs AUTHORIZATION <the backend's "
+        "role>; then run deploy.sh, or `python -m backend.jobs.schema` in the backend "
+        "container and postgres/ensure-jobs-exec-role.sh as the superuser."
+    )
+
+
+def _procrastinate_version() -> str:
+    from importlib.metadata import version
+
+    return f"procrastinate {version('procrastinate')}"
+
+
 async def apply_schema(database_url: str) -> bool:
     """On a connector of its own: the process-wide app is opened separately."""
     return await ensure_schema(App(connector=build_connector(database_url)))
@@ -160,6 +210,7 @@ JOBS_SCHEMA = AuxiliarySchema(
     present=queue_table_present,
     apply=apply_schema,
     fix="Apply procrastinate's schema (`python -m backend.jobs.schema`, as deploy.sh does).",
+    mismatch=queue_mismatch,
 )
 
 

@@ -26,7 +26,7 @@ from sqlalchemy.pool import NullPool
 import backend.db.models  # noqa: F401 — registers every table on Base.metadata
 from backend.db.base import SCHEMA, Base
 from backend.db.startup import MIGRATIONS
-from backend.jobs.schema import JOBS_SCHEMA
+from backend.jobs.schema import JOBS_SCHEMA, library_functions
 from common.db import AUTO_MIGRATE_KEY, SchemaNotReady, ensure_schema_ready, load_flags
 from common.db.engine import normalise_url
 from common.db.schema_guard import lock_key
@@ -246,3 +246,37 @@ async def test_waiting_for_the_migration_lock_gives_up(app_role_url):
     finally:
         await holder.dispose()
     assert "held the migration lock for more than 1s" in str(raised.value)
+
+
+def test_the_queue_functions_are_read_from_procrastinate():
+    names = library_functions()
+    assert any(n.startswith("procrastinate_defer_jobs_v") for n in names)
+    assert any(n.startswith("procrastinate_fetch_job_v") for n in names)
+    assert all(re.fullmatch(r"procrastinate_[a-z0-9_]+_v[0-9]+", n) for n in names)
+
+
+async def test_a_queue_from_another_procrastinate_version_refuses_to_start(app_role_url):
+    """A queue made by another procrastinate version (5.3.0's 3.12 next to a 3.10
+    schema, or the reverse) is refused with one readable message, auto-migrate or
+    not, instead of failing on the first job queued."""
+    await _guard(app_role_url, env=AUTO)
+    await _guard(app_role_url, env={})  # the queue it made matches the library
+
+    gone = "procrastinate_defer_jobs_v1"
+    if gone not in library_functions():
+        gone = next(n for n in library_functions() if "defer_jobs" in n)
+    await _execute(
+        app_role_url,
+        "DO $d$ DECLARE f regprocedure; BEGIN"
+        " FOR f IN SELECT p.oid::regprocedure FROM pg_catalog.pg_proc p"
+        " JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace"
+        f" WHERE n.nspname = 'jobs' AND p.proname = '{gone}'"
+        " LOOP EXECUTE 'DROP FUNCTION ' || f::text; END LOOP; END $d$",
+    )
+    for env in ({}, AUTO):
+        with pytest.raises(SchemaNotReady) as raised:
+            await _guard(app_role_url, env=env)
+        message = str(raised.value)
+        assert "made by another procrastinate version" in message
+        assert gone in message
+        assert "DROP SCHEMA jobs CASCADE" in message
