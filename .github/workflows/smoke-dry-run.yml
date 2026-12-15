@@ -10,6 +10,8 @@ name: Smoke test dry run
 on:
     workflow_dispatch:
     pull_request:
+        # labeled: adding `ci-approved` starts a gated pull request's run (pr-gate.yml)
+        types: [opened, synchronize, reopened, labeled]
         paths:
             - "scripts/smoke/**"
             - ".github/workflows/smoke-dry-run.yml"
@@ -18,7 +20,8 @@ permissions:
     contents: read
 
 concurrency:
-    group: smoke-dry-run-${{ github.ref }}
+    # a label other than `ci-approved` must not cancel the real run
+    group: smoke-dry-run-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci-approved' && '-label' || '' }}
     cancel-in-progress: true
 
 env:
@@ -66,8 +69,20 @@ env:
     HTTP_SCHEME: http://
 
 jobs:
+    # code owner or `ci-approved` only (pr-gate.yml); manual runs always pass
+    gate:
+        name: Gate
+        if: github.event.action != 'labeled' || github.event.label.name == 'ci-approved'
+        permissions:
+            contents: read
+            pull-requests: read
+        uses: ./.github/workflows/pr-gate.yml
+        secrets:
+            team-token: ${{ secrets.CI_GATE_TOKEN }}
+
     dry-run:
         name: Smoke test against a throwaway stack
+        needs: gate
         runs-on: ubuntu-latest
         timeout-minutes: 40
         steps:

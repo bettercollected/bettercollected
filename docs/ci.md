@@ -13,6 +13,41 @@ There is one persistence mode: Postgres is the only store since 4.1, so there is
 suites. The runs differ only in which suites they run and in how many backend shards (12 on a pull request, 8 in
 the full runs).
 
+## Which pull requests run CI
+
+A pull request runs no CI at all (`ci.yml`, `pr-checks.yml`, `smoke-dry-run.yml`)
+until the **Gate** job (`.github/workflows/pr-gate.yml`, rules in
+`.github/scripts/pr_gate.py`) lets it. The gate passes when either:
+
+- the pull request's opener is a **code owner**: named in `.github/CODEOWNERS` as
+  a user, or a member of a team named there. The file is read at the pull
+  request's base commit, so a pull request cannot add its own author; or
+- the pull request has the **`ci-approved`** label. Anyone who may label pull
+  requests (triage access or more) can add it once they have looked at the
+  change. Adding it starts CI; the label stays, so later pushes to the pull
+  request run CI too. Remove it to stop that.
+
+Otherwise the gate fails with "CI not approved", every test job is skipped, and
+**CI ok** fails, so it stays safe to make it a required check.
+Pushes, the nightly run and manual runs are never gated.
+
+Dependabot's pull requests and those from forks always need the label: they
+never receive Actions secrets, and team membership is checked with the
+**`CI_GATE_TOKEN`** secret (the workflow's own token cannot read teams). Make it a
+fine-grained token, or a GitHub App's, that may only read the organisation's
+members (Organization permissions → Members: read), and store it under Settings
+→ Secrets and variables → Actions, not as a Dependabot secret. Without it, only
+users named directly in CODEOWNERS count as owners.
+
+A label other than `ci-approved` doesn't re-run CI (that run's gate is skipped)
+and doesn't cancel a run in progress. `pr-checks.yml` still runs on every label
+change, because the changelog check reads the `no-changelog` label.
+
+GitHub's CodeQL default setup is configured in the repository settings, not in
+these workflows, and is not gated.
+
+## What a run tests
+
 The **Plan** job decides (`.github/scripts/ci-plan.sh`). Its path rules are
 conservative: prose (`docs/`, top-level `*.md`) runs nothing, a change inside one
 service runs that service (plus the common suite, which scans every service for

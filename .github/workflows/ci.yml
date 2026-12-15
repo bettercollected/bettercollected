@@ -7,6 +7,8 @@ name: CI
 # refresh it: docs/ci.md.
 on:
     pull_request:
+        # labeled: adding `ci-approved` starts a gated pull request's run (pr-gate.yml)
+        types: [opened, synchronize, reopened, labeled]
         branches:
             - master
             - develop
@@ -35,7 +37,9 @@ permissions:
     contents: read
 
 concurrency:
-    group: ci-${{ github.event_name }}-${{ github.ref }}
+    # a label other than `ci-approved` starts a run of its own that does nothing
+    # (the gate is skipped): it must not cancel the pull request's real run
+    group: ci-${{ github.event_name }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci-approved' && '-label' || '' }}
     # a newer commit replaces a pull request's run; develop's runs all finish
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -52,8 +56,21 @@ env:
     POSTGRES_IMAGE_NEWEST: postgres:16-alpine
 
 jobs:
+    # A pull request runs CI only when its opener is a code owner or it has the
+    # `ci-approved` label (pr-gate.yml); every other job needs this one.
+    gate:
+        name: Gate
+        if: github.event.action != 'labeled' || github.event.label.name == 'ci-approved'
+        permissions:
+            contents: read
+            pull-requests: read
+        uses: ./.github/workflows/pr-gate.yml
+        secrets:
+            team-token: ${{ secrets.CI_GATE_TOKEN }}
+
     plan:
         name: Plan
+        needs: gate
         runs-on: ubuntu-latest
         outputs:
             full: ${{ steps.plan.outputs.full }}
@@ -671,8 +688,12 @@ jobs:
     # the required check if checks become required.
     ci-ok:
         name: CI ok
-        if: always()
+        # Fails when the gate held the run back, so a required "CI ok" never lets
+        # an unapproved pull request through; skipped only in the do-nothing run a
+        # label other than `ci-approved` starts (the gate itself is skipped there).
+        if: always() && needs.gate.result != 'skipped'
         needs:
+            - gate
             - plan
             - backend-tests
             - auth-tests

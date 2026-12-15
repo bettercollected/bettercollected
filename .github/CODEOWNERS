@@ -6,6 +6,10 @@
 # NOTE for maintainers: `@bettercollected/maintainers` is a placeholder team.
 # Create that team under the org (or replace it with individual @handles) for
 # these rules to take effect — GitHub ignores rules whose owner it can't resolve.
+#
+# Code owners' pull requests also run CI without the `ci-approved` label
+# (.github/workflows/pr-gate.yml, docs/ci.md). Team membership is checked with the
+# CI_GATE_TOKEN secret.
 
 # Fallback owner for everything not matched below.
 *                       @bettercollected/maintainers
