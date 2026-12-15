@@ -21,13 +21,27 @@ On install, Claude Code asks for:
 | Setting | What to enter |
 |---|---|
 | Workspace API key | A key starting with `bc_`. A workspace admin creates it on the dashboard under **AI → MCP**. Stored in Claude Code's credential store, not in your settings file. |
-| MCP server URL | Keep the default (`https://admin.bettercollected.com/api/v1/mcp/`) for the hosted service. Self-hosted: `https://<your instance>/api/v1/mcp/`, with the trailing slash. |
+| MCP server URL | Keep the default (`https://admin.bettercollected.com/api/v1/mcp/`) for the hosted service. Self-hosted: `https://<your instance>/api/v1/mcp/`. |
 
-Give the key only the scopes you need: `forms:read` to look at forms,
-`forms:write` to create, edit and publish them, `responses:read` to read
-responses. A key never does more than the admin who created it may do, and
-every call is recorded in the workspace's API audit log. See
-[API keys](../../docs/api-keys.md) and the [public API](../../docs/api/README.md).
+The server URL must start with `https://` (except `http://localhost` for
+development) and end with `/mcp/`, trailing slash included. Without the slash
+the server answers with a redirect, and a client that follows it may send your
+API key along.
+
+Give the key only the scopes you need:
+
+| Scope | Lets Claude | The key's creator must hold |
+|---|---|---|
+| `forms:read` | list and read forms, check form specs, read the AI profile | `form.read` |
+| `forms:write` | create, edit and publish forms | `form.edit` |
+| `responses:read` | list and read responses | `response.read` and `response.export` |
+| `deletion_requests:read` | list pending deletion requests | `privacy.manage` |
+
+A key limited to a list of forms cannot create forms (403 `key_form_scope`)
+and cannot carry `deletion_requests:read`. A key never does more than the
+person who created it may do at that moment, and every call is recorded in the
+workspace's API audit log. See [API keys](../../docs/api-keys.md) and the
+[public API](../../docs/api/README.md).
 
 ## Use
 

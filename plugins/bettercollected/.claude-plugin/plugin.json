@@ -23,7 +23,7 @@
     "server_url": {
       "type": "string",
       "title": "MCP server URL",
-      "description": "The MCP endpoint of your bettercollected instance. Keep the default for the hosted service; self-hosted instances use https://<your instance>/api/v1/mcp/ (with the trailing slash).",
+      "description": "The MCP endpoint of your bettercollected instance. Keep the default for the hosted service; self-hosted instances use https://<your instance>/api/v1/mcp/. Must be https:// and end with /mcp/ (trailing slash): without it the server redirects, and the redirect may carry your API key.",
       "default": "https://admin.bettercollected.com/api/v1/mcp/"
     }
   }
