@@ -180,8 +180,14 @@ def test_a_duplicate_key_error_records_no_email(traced_app):
 
     with pytest.raises(IntegrityError) as raised:
         asyncio.run(insert_twice())
-    text = str(raised.value)
-    # the unscrubbed text does carry it (else this test proves nothing)
+    # the unscrubbed text does carry it (else this test proves nothing). Since
+    # SQLAlchemy 2.1 the wrapper's own message leaves out the DETAIL line; the
+    # asyncpg error it chains (``__cause__``) still quotes it.
+    chain, error = [], raised.value
+    while error is not None:
+        chain.append(str(error))
+        error = error.__cause__ or error.__context__
+    text = "\n".join(chain)
     assert email in text.lower() and "DETAIL" in text
 
     try:
