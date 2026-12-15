@@ -59,6 +59,26 @@ and list, on every request), what happens when its creator is demoted or leaves
 what the server switch `API_KEY_ROLES_ENABLED` does when it is off (limits that
 are already stored are still enforced) are in [API keys](../api-keys.md).
 
+## MCP server
+
+The same keys work with the MCP server at `https://<your instance>/api/v1/mcp/`.
+The [Claude plugin](../../plugins/bettercollected) always connects to the hosted
+service. For your own instance, add its MCP server to Claude Code yourself, with
+the key read from an environment variable when Claude Code connects (the single
+quotes keep it out of the saved configuration):
+
+```bash
+export BETTERCOLLECTED_API_KEY=bc_...
+claude mcp add --transport http bettercollected \
+  https://<your instance>/api/v1/mcp/ \
+  --header 'Authorization: Bearer ${BETTERCOLLECTED_API_KEY}'
+```
+
+Use `https://` and end the address with `/mcp/`, trailing slash included. For a
+local stack, use `http://localhost:8000/api/v1/mcp/`. The plugin's `forms` skill
+([`SKILL.md`](../../plugins/bettercollected/skills/forms/SKILL.md)) has guidance
+on using the tools well.
+
 ## Endpoints
 
 | Method and path | What it does |
