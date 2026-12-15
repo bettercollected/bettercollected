@@ -270,14 +270,17 @@ impl Keyset {
         plaintext: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-        let mut bytes = [0u8; 12];
-        bytes.copy_from_slice(&nonce);
-        self.seal_with_nonce(workspace_id, form_id, plaintext, context, bytes)
+        // straight from the CSPRNG into the array: no buffer that starts out
+        // as a constant
+        let nonce: [u8; 12] = Aes256Gcm::generate_nonce(&mut OsRng).into();
+        self.seal_with_nonce(workspace_id, form_id, plaintext, context, nonce)
     }
 
     /// Seals with a caller-chosen nonce. Reusing a nonce under one key breaks
-    /// AES-GCM: only tests call this, to make a value reproducible.
+    /// AES-GCM: only tests call this, to make a value reproducible. Compiled
+    /// only with the `test-util` feature, which this crate's own tests turn
+    /// on (see Cargo.toml) and no service build does.
+    #[cfg(feature = "test-util")]
     #[doc(hidden)]
     pub fn seal_with_nonce_for_tests(
         &self,

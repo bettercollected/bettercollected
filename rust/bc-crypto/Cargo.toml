@@ -27,5 +27,15 @@ sha1 = "0.11"
 subtle = "2"
 zeroize = "1"
 
+[features]
+# `Keyset::seal_with_nonce_for_tests`: sealing with a chosen nonce, for
+# reproducible golden values. Never enable it in a service: a repeated nonce
+# breaks AES-GCM.
+test-util = []
+
+[dev-dependencies]
+# this crate's own tests (tests/tink_golden.rs) use test-util
+bc-crypto = { path = ".", features = ["test-util"] }
+
 [lints]
 workspace = true
