@@ -70,6 +70,9 @@ are also available as code: a **REST API**, an **MCP server** for AI clients, an
 - **MCP server** at `/api/v1/mcp` on the backend, so AI clients can work with
   forms through the same operations as the API
   ([docs/api/README.md](docs/api/README.md), [docs/spec/README.md](docs/spec/README.md))
+- **Claude plugin:** `/plugin marketplace add bettercollected/bettercollected`,
+  then `/plugin install bettercollected@bettercollected`
+  ([plugins/bettercollected](plugins/bettercollected/README.md))
 - **SDKs:** [Python](sdk/python) (with the `bettercollected` command line tool)
   and [TypeScript](sdk/typescript)
 - **Workspace API keys** with scopes, created by a workspace admin. A key never
