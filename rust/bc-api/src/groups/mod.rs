@@ -106,10 +106,13 @@ async fn rust_response(state: Shared, request: Request, next: Next) -> Response 
     if response.extensions().get::<FromUpstream>().is_some() {
         return response;
     }
-    if let Some(origin) = origin {
-        let allowed = state.allowed_origins().await;
-        cors::simple(&mut response, &origin, &allowed);
-    }
+    // every Rust-produced answer gets Vary: Origin, as Starlette's does; the
+    // origin list is only read when there is an origin to check
+    let allowed = match origin {
+        Some(_) => state.allowed_origins().await,
+        None => Vec::new(),
+    };
+    cors::simple(&mut response, origin.as_deref(), &allowed);
     privacy::apply_no_store(&mut response, &path);
     if state.cfg.edge.served_by_header {
         response.headers_mut().insert(

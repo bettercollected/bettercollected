@@ -2,7 +2,7 @@
 //! backend's `secrets` module produces.
 //!
 //! The buffers are never initialised with a value of ours: the generator fills
-//! uninitialised memory (`getrandom_uninit`), so no constant can end up as an
+//! uninitialised memory (`getrandom::fill_uninit`), so no constant can end up as an
 //! IV, a nonce or a key by a path that skips the fill. A failure of the
 //! operating system's generator is fatal (as in `rand`'s `OsRng`): nothing is
 //! ever returned that is not random.
@@ -12,7 +12,7 @@ use std::mem::MaybeUninit;
 use crate::prim::b64url;
 
 fn fill(buffer: &mut [MaybeUninit<u8>]) -> &[u8] {
-    let Ok(filled) = getrandom::getrandom_uninit(buffer) else {
+    let Ok(filled) = getrandom::fill_uninit(buffer) else {
         panic!("the operating system's random generator failed");
     };
     filled

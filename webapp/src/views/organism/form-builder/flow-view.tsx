@@ -43,6 +43,9 @@ const GAP_Y = 72;
 const COL_X = 120;
 const JUMP_COLOR = '#123FC9';
 const NEXT_COLOR = '#c2cad9';
+// Room around the graph when fitting it in view. A bare number is read as pixels
+// since @xyflow/react 13; 8% is what the former `padding: 0.2` gave.
+const FIT_VIEW_OPTIONS = { padding: '8%', maxZoom: 1 } as const;
 
 const defaultPos = (k: number) => ({ x: COL_X, y: 40 + k * (NODE_H + GAP_Y) });
 
@@ -738,13 +741,15 @@ export default function FlowView({ onClose }: { onClose?: () => void }) {
                             setArmed(null);
                         }}
                         fitView
-                        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+                        fitViewOptions={FIT_VIEW_OPTIONS}
                         // Re-fit once node heights are actually measured — the mount-time
                         // fitView uses estimated sizes, which left the Start node clipped
                         // under the header on open.
                         onInit={(instance) => {
-                            window.requestAnimationFrame(() => instance.fitView({ padding: 0.2, maxZoom: 1 }));
+                            window.requestAnimationFrame(() => instance.fitView(FIT_VIEW_OPTIONS));
                         }}
+                        // The app has no dark theme; @xyflow/react 13 follows the system colour scheme unless told otherwise.
+                        forceColorMode="light"
                         proOptions={{ hideAttribution: false }}
                         deleteKeyCode={['Backspace', 'Delete']}
                         connectOnClick={false}

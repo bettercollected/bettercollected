@@ -57,22 +57,30 @@ fn set(headers: &mut HeaderMap, name: &'static str, value: &str) {
     }
 }
 
-/// Adds the CORS headers of a request that carried `Origin` to `response`.
-/// The credentials and expose headers always go out; the origin itself is
-/// echoed only when it is on the list, and `Vary: Origin` says so.
-pub fn simple(response: &mut Response, origin: &str, allowed: &[String]) {
+/// Adds the CORS headers of an answered (not preflight) request to
+/// `response`, as Starlette's `CORSMiddleware.send` does (Starlette >= 1.7).
+/// With an `Origin`, the credentials and expose headers go out, and the
+/// origin itself is echoed only when it is on the list. Every response,
+/// with or without an `Origin`, gets `Origin` added to `Vary`: what it
+/// carries depends on the request's origin, so a cache must key on it.
+pub fn simple(response: &mut Response, origin: Option<&str>, allowed: &[String]) {
     let headers = response.headers_mut();
-    set(headers, "access-control-allow-credentials", "true");
-    set(headers, "access-control-expose-headers", EXPOSE_HEADERS);
-    if allowed.iter().any(|o| o == origin) {
-        set(headers, "access-control-allow-origin", origin);
-        // Starlette's add_vary_header: appended to an existing Vary
-        let vary = match headers.get(header::VARY).and_then(|v| v.to_str().ok()) {
-            Some(existing) if !existing.is_empty() => format!("{existing}, Origin"),
-            _ => "Origin".to_string(),
-        };
-        set(headers, "vary", &vary);
+    if let Some(origin) = origin {
+        set(headers, "access-control-allow-credentials", "true");
+        set(headers, "access-control-expose-headers", EXPOSE_HEADERS);
+        if allowed.iter().any(|o| o == origin) {
+            set(headers, "access-control-allow-origin", origin);
+        }
     }
+    // Starlette: headers["Vary"] = ", ".join([*headers.getlist("Vary"), "Origin"]),
+    // every existing Vary value kept, in one header
+    let mut parts: Vec<String> = headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    parts.push("Origin".to_string());
+    set(headers, "vary", &parts.join(", "));
 }
 
 #[cfg(test)]
@@ -87,7 +95,7 @@ mod tests {
     #[test]
     fn an_allowed_origin_is_echoed_with_vary() {
         let mut r = Response::new(Body::empty());
-        simple(&mut r, "https://app.example.test", &list());
+        simple(&mut r, Some("https://app.example.test"), &list());
         let h = r.headers();
         assert_eq!(h["access-control-allow-origin"], "https://app.example.test");
         assert_eq!(h["access-control-allow-credentials"], "true");
@@ -104,13 +112,24 @@ mod tests {
             "https://APP.example.test",
         ] {
             let mut r = Response::new(Body::empty());
-            simple(&mut r, origin, &list());
+            simple(&mut r, Some(origin), &list());
             assert!(
                 r.headers().get("access-control-allow-origin").is_none(),
                 "{origin}"
             );
-            assert!(r.headers().get(header::VARY).is_none());
+            // the answer still depends on the origin
+            assert_eq!(r.headers()[header::VARY], "Origin", "{origin}");
+            assert_eq!(r.headers()["access-control-allow-credentials"], "true");
         }
+    }
+
+    #[test]
+    fn without_an_origin_only_vary_is_added() {
+        let mut r = Response::new(Body::empty());
+        simple(&mut r, None, &list());
+        let h = r.headers();
+        assert_eq!(h[header::VARY], "Origin");
+        assert_eq!(h.len(), 1, "{h:?}");
     }
 
     #[test]
@@ -118,8 +137,19 @@ mod tests {
         let mut r = Response::new(Body::empty());
         r.headers_mut()
             .insert(header::VARY, HeaderValue::from_static("Cookie"));
-        simple(&mut r, "https://app.example.test", &list());
+        simple(&mut r, Some("https://app.example.test"), &list());
         assert_eq!(r.headers()[header::VARY], "Cookie, Origin");
+    }
+
+    #[test]
+    fn several_vary_headers_become_one() {
+        let mut r = Response::new(Body::empty());
+        let h = r.headers_mut();
+        h.append(header::VARY, HeaderValue::from_static("Cookie"));
+        h.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        simple(&mut r, None, &list());
+        let all: Vec<_> = r.headers().get_all(header::VARY).iter().collect();
+        assert_eq!(all, ["Cookie, Accept-Encoding, Origin"]);
     }
 
     #[test]

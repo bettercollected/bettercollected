@@ -82,7 +82,7 @@ fn process() -> Result<&'static Process, NoRandomness> {
     if let Some(p) = P.get() {
         return Ok(p);
     }
-    let fresh = Process::from_source(getrandom::getrandom)?;
+    let fresh = Process::from_source(getrandom::fill)?;
     Ok(P.get_or_init(|| fresh))
 }
 
