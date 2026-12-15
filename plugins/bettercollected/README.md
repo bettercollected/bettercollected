@@ -1,35 +1,25 @@
 # bettercollected plugin for Claude
 
 Build, edit and publish privacy-friendly forms and read their responses in
-[bettercollected](https://bettercollected.com) from Claude Code.
+[bettercollected](https://bettercollected.com) from Claude.
 
-The plugin connects Claude to bettercollected's MCP server and adds a `forms`
-skill that walks Claude through the workflow: following the workspace's AI
-profile, outlining a form for your review, previewing edits before applying
-them, setting a clear purpose for the data collected, and handling responses
-as personal data.
+The plugin connects Claude to bettercollected's hosted MCP server and adds a
+`forms` skill that walks Claude through the workflow: following the
+workspace's AI profile, outlining a form for your review, previewing edits
+before applying them, setting a clear purpose for the data collected, and
+handling responses as personal data.
 
-## Install
+## Before you start
 
-```
-/plugin marketplace add bettercollected/bettercollected
-/plugin install bettercollected@bettercollected
-```
+You need a **workspace API key**: a key starting with `bc_` that a workspace
+admin creates on the bettercollected dashboard under **AI → MCP**. Claude asks
+for it when you install the plugin and keeps it private.
 
-The plugin connects to the hosted service at
-`https://admin.bettercollected.com/api/v1/mcp/`. On install, Claude Code asks
-for a **workspace API key**: a key starting with `bc_` that a workspace admin
-creates on the dashboard under **AI → MCP**. It is stored in Claude Code's
-credential store, not in your settings file.
+The plugin works with the hosted service at bettercollected.com. For a
+self-hosted instance, see the
+[installation notes](https://github.com/bettercollected/bettercollected/blob/develop/docs/claude-plugin.md).
 
-### Self-hosted instances
-
-The plugin's server address is fixed to the hosted service. For your own
-instance, don't install the plugin; add its MCP server to Claude Code as
-described in the
-[API documentation](https://github.com/bettercollected/bettercollected/blob/develop/docs/api/README.md#mcp-server).
-
-### Scopes
+## Scopes
 
 Give the key only the scopes you need:
 
@@ -40,11 +30,10 @@ Give the key only the scopes you need:
 | `responses:read` | list and read responses | `response.read` and `response.export` |
 | `deletion_requests:read` | list pending deletion requests | `privacy.manage` |
 
-A key limited to a list of forms cannot create forms (403 `key_form_scope`)
-and cannot carry `deletion_requests:read`. A key never does more than the
-person who created it may do at that moment, and every call is recorded in the
-workspace's API audit log. See [API keys](../../docs/api-keys.md) and the
-[public API](../../docs/api/README.md).
+A key limited to a list of forms cannot create forms and cannot carry
+`deletion_requests:read`. A key never does more than the person who created
+it may do at that moment, and every call is recorded in the workspace's API
+audit log. See [API keys](https://github.com/bettercollected/bettercollected/blob/develop/docs/api-keys.md).
 
 ## Use
 
@@ -56,8 +45,6 @@ Ask in plain words, for example:
   they join the dinner."
 - "Show me the last 10 responses to the feedback form."
 - "Are there pending deletion requests?"
-
-Or invoke the skill directly with `/bettercollected:forms`.
 
 ## Tools
 
@@ -71,16 +58,8 @@ Or invoke the skill directly with `/bettercollected:forms`.
 | `list_responses`, `get_response` | Read responses |
 | `list_deletion_requests` | The pending privacy deletion queue |
 
-## Develop
+## Privacy
 
-```bash
-claude plugin validate ./plugins/bettercollected --strict
-claude --plugin-dir ./plugins/bettercollected
-```
-
-The plugin always talks to the hosted service. To try the tools against a
-local stack (see the repository README), add the local server as in
-[Self-hosted instances](#self-hosted-instances).
-
-Bump `version` in `.claude-plugin/plugin.json` for each release: installed
-copies update only when it changes.
+Responses are personal data. The plugin only reads them when you ask, and
+Claude shows only what you asked for. See the
+[privacy policy](https://bettercollected.com/privacy-policy/).
