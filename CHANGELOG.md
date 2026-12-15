@@ -13,6 +13,64 @@ See [RELEASING.md](RELEASING.md) for how releases are cut.
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-15
+
+5.3.0 adds a Claude plugin for bettercollected: it connects Claude to the MCP server with a workspace API key. API redirects behind a TLS-terminating proxy no longer point clients at `http://`. The release also includes dependency and security updates across the services.
+
+**Upgrading from 5.2.0:** nothing to configure. The changes that need your attention:
+
+- **Image tag only.** Set `BC_IMAGE_TAG` to `v5.3.0` (the default in `docker-compose.deployment.yml` is now `v5.3.0`). A stack that sets its image tags itself moves every first-party service to `v5.3.0` together.
+- **No database migration.** The alembic head stays `0041`. No new setting, secret or service.
+- **Every API response now carries `Vary: Origin`.** A cache in front of the API keeps a separate copy per origin; nothing to change.
+- **Rolling back to 5.2.0:** set the image tag back. No data is written in a new shape.
+
+### Added
+
+- A Claude plugin for bettercollected, in this repository's own plugin marketplace
+  (`/plugin marketplace add bettercollected/bettercollected`): it connects Claude
+  to the MCP server with a workspace API key and adds a `forms` skill for
+  building, editing and publishing forms and reading responses
+  ([plugins/bettercollected](plugins/bettercollected/README.md)).
+
+### Changed
+
+- Dependency updates across the services, in one change: the webapp's minor and
+  patch updates with `@xyflow/react` 13, `react-i18next` 18 and
+  `@testing-library/jest-dom` 8; the Python services' minor and patch updates
+  with SQLAlchemy 2.1, Starlette 1.10 and `stripe` 17; the Rust services'
+  updates with `sqlx` 0.9, `hkdf` 0.13 and `getrandom` 0.4; Node 26.15 in the
+  webapp image and newer CI actions.
+- Every API response now carries `Vary: Origin`, also without an `Origin`
+  request header (Starlette 1.7 and the Rust edge alike), so shared caches
+  keep answers for different origins apart.
+- The Claude plugin connects to the hosted service at a fixed address, as the
+  plugin directory requires; the server URL option is gone. Self-hosted instances
+  add their MCP server with `claude mcp add`, as described in the
+  [API documentation](docs/api/README.md#mcp-server).
+
+### Fixed
+
+- A request body nested too deeply (more than 128 levels of arrays and objects) is
+  now refused with a clear `body_too_deep` error instead of a server error.
+
+### Security
+
+- Dependency updates that close the open security alerts: `cross-spawn` 7.1.2,
+  `css-what` 8.1.0 and `minimatch` 11.0.12 in the webapp; `filelock` 4.3.0 in
+  auth and the Google Forms integration; `jsonwebtoken` 12 and `rsa` 0.10 in the
+  Rust services.
+- The Rust crypto crate builds the AES-GCM nonce straight from the system's
+  random source, and sealing with a chosen nonce is available to its own tests
+  only.
+- Redirects from the API to its own host are relative, so behind a TLS-terminating
+  proxy a trailing-slash redirect no longer points the client at `http://` (where
+  it could send its API key or cookies unencrypted). The MCP endpoint answers at
+  `/api/v1/mcp` as well as `/api/v1/mcp/`, without a redirect.
+- The Rust services take `serde_json` 1.0.157 and `url` 2.5.9, which fix
+  RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659 (`serde_json`) and
+  RUSTSEC-2026-0592 (`url`), and replace yanked releases of `serde` and
+  `pin-project-lite`.
+
 ## [5.2.0] - 2026-11-16
 
 5.2.0 adds a third form look, Pigment Leaflet: the structure of the Leaflet style in the colours of Pigment. It is offered with the Pigment look, so an instance that has `APP_THEME_PIGMENT_ENABLED` off sees no change at all.
@@ -4049,7 +4107,8 @@ form building, form theming, and self-hosted analytics.
   [v2.2.0 release](https://github.com/bettercollected/bettercollected/releases/tag/v2.2.0)
   and earlier tags for prior history.
 
-[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.2.0...HEAD
+[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.3.0...HEAD
+[5.3.0]: https://github.com/bettercollected/bettercollected/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/bettercollected/bettercollected/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/bettercollected/bettercollected/compare/v5.0.2...v5.1.0
 [5.0.2]: https://github.com/bettercollected/bettercollected/compare/v5.0.1...v5.0.2
