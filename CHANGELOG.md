@@ -13,7 +13,39 @@ See [RELEASING.md](RELEASING.md) for how releases are cut.
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-15
+
+5.3.1 fixes background jobs, which 5.3.0 broke: on a stack upgraded to 5.3.0, no job could be queued and the jobs worker did not start. Upgrade straight from 5.2.0 to 5.3.1 and skip 5.3.0. 5.3.1 has everything 5.3.0 added (see below).
+
+**Upgrading from 5.2.0 or 5.3.0:** nothing to configure. The changes that need your attention:
+
+- **Image tag only.** Set `BC_IMAGE_TAG` to `v5.3.1` (the default in `docker-compose.deployment.yml` is now `v5.3.1`). A stack that sets its image tags itself moves every first-party service to `v5.3.1` together, the jobs worker included.
+- **No database migration.** The alembic head stays `0041`, and the job queue schema is the one 5.2.0 made. No new setting, secret or service.
+- **Only a stack installed fresh on 5.3.0** has to recreate its job queue (see Fixed). If it does, the backend and the jobs worker refuse to start and say what to do.
+- **Rolling back to 5.2.0:** set the image tag back.
+
+### Fixed
+
+- **Do not deploy 5.3.0.** It shipped `procrastinate` 3.12, which needs a newer
+  job queue schema than an upgrade installs, so on a stack upgraded from 5.2.0
+  no background job could be queued (email actions, imports, exports, response
+  and account deletions) and the jobs worker did not start. The backend, the
+  jobs worker and the actions executor are back on `procrastinate` 3.10, which
+  matches the queue of every stack upgraded to 5.3.0: those need nothing more.
+- A stack **installed fresh on 5.3.0** (or a database created from `develop`
+  after the dependency update) made its job queue with 3.12, which 3.10 cannot
+  use. With no job waiting in the queue, recreate it: as the database superuser,
+  `DROP SCHEMA jobs CASCADE; CREATE SCHEMA jobs AUTHORIZATION bc_app;` (the
+  backend's role), then run `deploy.sh`, or `python -m backend.jobs.schema` in
+  the backend container and `postgres/ensure-jobs-exec-role.sh` as the
+  superuser.
+- The backend and the jobs worker now refuse to start, with one message naming
+  the missing functions and the steps above, when the job queue was made by
+  another `procrastinate` version, instead of failing on the first job queued.
+
 ## [5.3.0] - 2026-12-15
+
+**Do not deploy 5.3.0: use 5.3.1.** On an upgraded stack 5.3.0 cannot queue background jobs (see 5.3.1).
 
 5.3.0 adds a Claude plugin for bettercollected: it connects Claude to the MCP server with a workspace API key. API redirects behind a TLS-terminating proxy no longer point clients at `http://`. The release also includes dependency and security updates across the services.
 
@@ -4107,7 +4139,8 @@ form building, form theming, and self-hosted analytics.
   [v2.2.0 release](https://github.com/bettercollected/bettercollected/releases/tag/v2.2.0)
   and earlier tags for prior history.
 
-[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.3.0...HEAD
+[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.3.1...HEAD
+[5.3.1]: https://github.com/bettercollected/bettercollected/compare/v5.3.0...v5.3.1
 [5.3.0]: https://github.com/bettercollected/bettercollected/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/bettercollected/bettercollected/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/bettercollected/bettercollected/compare/v5.0.2...v5.1.0
