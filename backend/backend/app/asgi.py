@@ -24,6 +24,10 @@ from backend.app.middlewares import DynamicCORSMiddleware, include_middlewares
 from backend.app.middlewares.apm_privacy import PrivateAPMClient
 from backend.app.middlewares.json_depth import JsonDepthMiddleware
 from backend.app.middlewares.received_at import ReceivedAtMiddleware
+from backend.app.middlewares.redirects import (
+    MountRootMiddleware,
+    RelativeRedirectMiddleware,
+)
 from backend.app.middlewares.submit_limit import SubmitLimitMiddleware
 from backend.app.middlewares.request_privacy import redact_receipts
 from backend.app.public_api.app import PUBLIC_API_PATH, build_public_api_asgi
@@ -223,6 +227,10 @@ def get_application(is_test_mode: bool = False):
     # parses it; inside the submit limit below, which counts a request before
     # its body is read
     app.add_middleware(JsonDepthMiddleware)
+    # redirects never downgrade to http behind a TLS proxy, and the MCP
+    # endpoint is served at its bare address too (middlewares/redirects.py)
+    app.add_middleware(RelativeRedirectMiddleware)
+    app.add_middleware(MountRootMiddleware, paths=(api_settings.ROOT_PATH + "/mcp",))
     # the respondent submit's per-client limit, before its body is read; inside
     # the CORS middleware so a refusal can be read from another origin
     app.add_middleware(SubmitLimitMiddleware)
