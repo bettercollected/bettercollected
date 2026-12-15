@@ -60,6 +60,8 @@ Ask in plain words, for example:
 
 ## Privacy
 
-Responses are personal data. The plugin only reads them when you ask, and
-Claude shows only what you asked for. See the
+Responses are personal data. The plugin's skill tells Claude to read responses
+only when you ask, show only what you asked for, and never copy them elsewhere
+unless you ask. Give the key `responses:read` only if Claude should read
+responses at all. See the
 [privacy policy](https://bettercollected.com/privacy-policy/).
