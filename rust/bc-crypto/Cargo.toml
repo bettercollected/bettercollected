@@ -11,7 +11,7 @@ publish.workspace = true
 bc-config = { workspace = true }
 aes-gcm = { workspace = true }
 base64 = { workspace = true }
-getrandom = "0.2"
+getrandom = "0.4"
 hex = { workspace = true }
 # float_roundtrip: floats are parsed correctly rounded, as Python does
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -21,9 +21,9 @@ sha2 = { workspace = true }
 # of conflicts while the crates are developed side by side
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
-hmac = "0.12"
-md-5 = "0.10"
-sha1 = "0.10"
+hmac = "0.13"
+md-5 = "0.11"
+sha1 = "0.11"
 subtle = "2"
 zeroize = "1"
 
