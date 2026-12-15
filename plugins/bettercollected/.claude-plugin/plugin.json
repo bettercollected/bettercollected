@@ -8,7 +8,7 @@
     "url": "https://bettercollected.com"
   },
   "homepage": "https://bettercollected.com",
-  "privacyPolicyUrl": "https://bettercollected.com/privacy-policy",
+  "privacyPolicyUrl": "https://bettercollected.com/privacy-policy/",
   "repository": "https://github.com/bettercollected/bettercollected",
   "license": "Apache-2.0",
   "keywords": ["forms", "surveys", "privacy", "gdpr", "consent", "mcp"],
