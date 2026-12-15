@@ -17,11 +17,24 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
+    # A pull request runs these only when its opener is a code owner or it has
+    # the `ci-approved` label (pr-gate.yml). The gate runs on every label change,
+    # since the changelog check reads the `no-changelog` label.
+    gate:
+        name: Gate
+        permissions:
+            contents: read
+            pull-requests: read
+        uses: ./.github/workflows/pr-gate.yml
+        secrets:
+            team-token: ${{ secrets.CI_GATE_TOKEN }}
+
     # Every change that needs a changelog entry brings one as a file in changelog.d/
     # (see changelog.d/README.md); CHANGELOG.md itself is only edited when a release
     # is assembled. The rules are in .github/scripts/changelog.py (`needs_entry`).
     changelog:
         name: Changelog fragment
+        needs: gate
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
@@ -42,6 +55,7 @@ jobs:
               run: python3 -I .github/scripts/changelog.py check
 
     build-webapp:
+        needs: gate
         runs-on: ubuntu-latest
         strategy:
             matrix:

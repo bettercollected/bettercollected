@@ -1,0 +1,41 @@
+name: PR gate
+
+# Called first by every workflow that runs on pull requests (ci.yml,
+# pr-checks.yml, smoke-dry-run.yml); their other jobs need this one. A pull
+# request runs CI only when its opener is a code owner (CODEOWNERS at the base
+# commit; teams are checked with the CI_GATE_TOKEN secret) or it has the
+# `ci-approved` label. Any other event always passes. The rules are in
+# .github/scripts/pr_gate.py; how to approve a pull request: docs/ci.md.
+on:
+    workflow_call:
+        secrets:
+            team-token:
+                description: "A token that may read the organisation's team members (CI_GATE_TOKEN)"
+                required: false
+
+permissions:
+    contents: read
+    pull-requests: read
+
+jobs:
+    gate:
+        name: CI gate
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            # only the gate script, from the commit under test; it reads CODEOWNERS
+            # from the base commit through the API, never from this checkout
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  sparse-checkout: .github/scripts/pr_gate.py
+                  sparse-checkout-cone-mode: false
+                  persist-credentials: false
+
+            - name: Code owner or ci-approved
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  TEAM_TOKEN: ${{ secrets.team-token }}
+                  PR_NUMBER: ${{ github.event.pull_request.number }}
+                  PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+              run: python3 -I .github/scripts/pr_gate.py
