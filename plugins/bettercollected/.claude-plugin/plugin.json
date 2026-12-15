@@ -1,7 +1,7 @@
 {
   "name": "bettercollected",
   "displayName": "bettercollected",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
   "author": {
     "name": "Sireto B.V.",
@@ -19,12 +19,6 @@
       "description": "A bettercollected workspace API key (starts with bc_). A workspace admin creates one on the dashboard under AI → MCP. Give it only the scopes you need.",
       "required": true,
       "sensitive": true
-    },
-    "server_url": {
-      "type": "string",
-      "title": "MCP server URL",
-      "description": "The MCP endpoint of your bettercollected instance. Keep the default for the hosted service; self-hosted instances use https://<your instance>/api/v1/mcp/. Must be https:// and end with /mcp/ (trailing slash): without it the server redirects, and the redirect may carry your API key.",
-      "default": "https://admin.bettercollected.com/api/v1/mcp/"
     }
   }
 }
