@@ -1,7 +1,7 @@
 {
   "name": "bettercollected",
   "displayName": "bettercollected",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
   "author": {
     "name": "Sireto B.V.",

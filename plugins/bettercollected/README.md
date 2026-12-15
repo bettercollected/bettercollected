@@ -25,21 +25,9 @@ credential store, not in your settings file.
 ### Self-hosted instances
 
 The plugin's server address is fixed to the hosted service. For your own
-instance, don't install the plugin; add its MCP server yourself, with the key
-read from an environment variable when Claude Code connects (the single quotes
-keep it out of the saved configuration):
-
-```bash
-export BETTERCOLLECTED_API_KEY=bc_...
-claude mcp add --transport http bettercollected \
-  https://<your instance>/api/v1/mcp/ \
-  --header 'Authorization: Bearer ${BETTERCOLLECTED_API_KEY}'
-```
-
-Use `https://` and end the address with `/mcp/`, trailing slash included:
-without the slash the server answers with a redirect, and a client that
-follows it may send your API key along. The `forms` skill is in
-[`skills/forms/SKILL.md`](skills/forms/SKILL.md) if you want its guidance too.
+instance, don't install the plugin; add its MCP server to Claude Code as
+described in the
+[API documentation](https://github.com/bettercollected/bettercollected/blob/develop/docs/api/README.md#mcp-server).
 
 ### Scopes
 
@@ -92,8 +80,7 @@ claude --plugin-dir ./plugins/bettercollected
 
 The plugin always talks to the hosted service. To try the tools against a
 local stack (see the repository README), add the local server as in
-[Self-hosted instances](#self-hosted-instances), with
-`http://localhost:8000/api/v1/mcp/` as the address.
+[Self-hosted instances](#self-hosted-instances).
 
 Bump `version` in `.claude-plugin/plugin.json` for each release: installed
 copies update only when it changes.
