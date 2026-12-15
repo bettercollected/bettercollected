@@ -16,17 +16,32 @@ as personal data.
 /plugin install bettercollected@bettercollected
 ```
 
-On install, Claude Code asks for:
+The plugin connects to the hosted service at
+`https://admin.bettercollected.com/api/v1/mcp/`. On install, Claude Code asks
+for a **workspace API key**: a key starting with `bc_` that a workspace admin
+creates on the dashboard under **AI → MCP**. It is stored in Claude Code's
+credential store, not in your settings file.
 
-| Setting | What to enter |
-|---|---|
-| Workspace API key | A key starting with `bc_`. A workspace admin creates it on the dashboard under **AI → MCP**. Stored in Claude Code's credential store, not in your settings file. |
-| MCP server URL | Keep the default (`https://admin.bettercollected.com/api/v1/mcp/`) for the hosted service. Self-hosted: `https://<your instance>/api/v1/mcp/`. |
+### Self-hosted instances
 
-The server URL must start with `https://` (except `http://localhost` for
-development) and end with `/mcp/`, trailing slash included. Without the slash
-the server answers with a redirect, and a client that follows it may send your
-API key along.
+The plugin's server address is fixed to the hosted service. For your own
+instance, don't install the plugin; add its MCP server yourself, with the key
+read from an environment variable when Claude Code connects (the single quotes
+keep it out of the saved configuration):
+
+```bash
+export BETTERCOLLECTED_API_KEY=bc_...
+claude mcp add --transport http bettercollected \
+  https://<your instance>/api/v1/mcp/ \
+  --header 'Authorization: Bearer ${BETTERCOLLECTED_API_KEY}'
+```
+
+Use `https://` and end the address with `/mcp/`, trailing slash included:
+without the slash the server answers with a redirect, and a client that
+follows it may send your API key along. The `forms` skill is in
+[`skills/forms/SKILL.md`](skills/forms/SKILL.md) if you want its guidance too.
+
+### Scopes
 
 Give the key only the scopes you need:
 
@@ -70,13 +85,15 @@ Or invoke the skill directly with `/bettercollected:forms`.
 
 ## Develop
 
-Test a local checkout against a local stack (see the repository README) with
-the server URL set to `http://localhost:8000/api/v1/mcp/`:
-
 ```bash
 claude plugin validate ./plugins/bettercollected --strict
 claude --plugin-dir ./plugins/bettercollected
 ```
+
+The plugin always talks to the hosted service. To try the tools against a
+local stack (see the repository README), add the local server as in
+[Self-hosted instances](#self-hosted-instances), with
+`http://localhost:8000/api/v1/mcp/` as the address.
 
 Bump `version` in `.claude-plugin/plugin.json` for each release: installed
 copies update only when it changes.
