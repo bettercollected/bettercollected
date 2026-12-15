@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "bettercollected",
+  "description": "Claude plugins for bettercollected, the privacy-friendly form builder.",
+  "owner": {
+    "name": "Sireto B.V.",
+    "url": "https://bettercollected.com"
+  },
+  "plugins": [
+    {
+      "name": "bettercollected",
+      "source": "./plugins/bettercollected",
+      "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
+      "category": "productivity",
+      "tags": ["forms", "surveys", "privacy", "gdpr", "mcp"]
+    }
+  ]
+}
