@@ -20,7 +20,7 @@ dependencies = [
     "email-validator>=2.3.0",
     "pydantic==2.14.4",
     "protobuf==7.36.2",
-    "procrastinate>=3.9,<4",
+    "procrastinate>=3.10.0,<3.11",
     # procrastinate's PsycopgConnector needs psycopg 3 with a libpq; the image
     # (python:3.11-slim) has none, so the binary wheel bundles it.
     "psycopg[binary]>=3.3,<4",
