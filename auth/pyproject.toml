@@ -8,7 +8,7 @@ authors = [
     { name = "nabin6246", email = "nabin62246@gmail.com" },
 ]
 dependencies = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.168.0",
     "uvicorn[standard]>=0.54.0",
     "fastapi-users[oauth]>=15.0.5",
     "dependency-injector>=4.49.1",
@@ -16,7 +16,7 @@ dependencies = [
     "httpx>=0.29.0",
     "pyjwt>=2.15.1",
     "google-auth-oauthlib>=1.5.0",
-    "google-api-python-client>=2.202.0",
+    "google-api-python-client>=2.204.1",
     "fastapi-mail>=1.4.1",
     "stripe>=17.1.0",
     "loguru>=0.8.0",
@@ -24,7 +24,7 @@ dependencies = [
     "cryptography>=50.0.2",
     "requests>=2.32.3",
     "common",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
 ]
 
 [dependency-groups]
@@ -34,7 +34,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-asyncio>=1.5.0",
-    "black>=26.10.1",
+    "black>=26.12.0",
     "pre-commit>=4.7.0",
 ]
 
