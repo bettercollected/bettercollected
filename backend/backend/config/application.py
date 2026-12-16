@@ -33,6 +33,7 @@ from backend.config.OpenAISettings import OpenAISettings
 from backend.config.open_formulieren_settings import OpenFormulierenSettings
 from backend.config.registration_settings import RegistrationSettings
 from backend.config.api_key_roles_settings import ApiKeyRolesSettings
+from backend.config.mcp_oauth_settings import McpOAuthSettings
 from backend.config.form_access_settings import FormAccessSettings
 from backend.config.form_promotion_settings import FormPromotionSettings
 from backend.config.reporting_settings import ReportingSettings
@@ -236,6 +237,7 @@ class Application(StoreBackedSettings):
     totp: TotpSettings = TotpSettings()
     form_access: FormAccessSettings = FormAccessSettings()
     api_key_roles: ApiKeyRolesSettings = ApiKeyRolesSettings()
+    mcp_oauth: McpOAuthSettings = McpOAuthSettings()
     form_promotion: FormPromotionSettings = FormPromotionSettings()
     reporting: ReportingSettings = ReportingSettings()
     app_theme: AppThemeSettings = AppThemeSettings()

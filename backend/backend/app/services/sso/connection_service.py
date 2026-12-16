@@ -37,6 +37,7 @@ from backend.app.repositories.postgres.identity import (
     PostgresWorkspaceRepository,
     PostgresWorkspaceUserRepository,
 )
+from backend.app.schemas.mcp_oauth import REVOKED_SSO_REQUIRED
 from backend.app.schemas.sso_connection import (
     SsoConnectionDocument,
     SsoConnectionStatus,
@@ -336,9 +337,13 @@ class SsoConnectionService:
         api_key_repo=None,
         http_client=None,
         audit_repo=None,
+        oauth_service=None,
     ):
         # the workspace's audit log (ids and enum values only)
         self._audit_repo = audit_repo
+        # the MCP server's OAuth connections (services/mcp_oauth): checked
+        # against the requirement at consent, so switching it on ends them
+        self._oauth = oauth_service
         # the workspace's API keys, shown for review (docs/sso.md)
         self._api_keys = api_key_repo
         self._http_client = http_client
@@ -1005,6 +1010,11 @@ class SsoConnectionService:
                     "sso_required_changed_at": now,
                 }
             )
+        if switching_on and self._oauth is not None:
+            # before the requirement is recorded and stored: tokens are not
+            # asked for SSO per call, so it must not be on while connections
+            # granted without it live. A failure here refuses the change.
+            await self._oauth.revoke_workspaces([workspace_id], REVOKED_SSO_REQUIRED)
         # Who may sign in, and with which role, is recorded first, or refused.
         # That includes turning "Require single sign-on" off: it widens
         # sign-in again, so the way out of a lockout depends on the audit store

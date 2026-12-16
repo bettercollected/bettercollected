@@ -321,6 +321,12 @@ environment, whatever the tier.
 | `PDF_IMPORT_SANDBOX_SOCKET` | pdf_import | backend | str |  | R | T5 |  |
 | `API_KEY_ROLES_ENABLED` | security | backend | bool |  | R | T5 | `false` |
 | `FORM_ACCESS_ENABLED` | security | backend, jobs | bool |  | R | T5 | `false` |
+| `MCP_OAUTH_ACCESS_TTL_SECONDS` | security | backend | int 60..86400 |  | R | T5 | `3600` |
+| `MCP_OAUTH_ENABLED` | security | backend | bool |  | R | T5 | `false` |
+| `MCP_OAUTH_REFRESH_GRACE_SECONDS` | security | backend | int 0..60 |  | R | T5 | `10` |
+| `MCP_OAUTH_REFRESH_MAX_DAYS` | security | backend | int 1..3650 |  | R | T5 | `90` |
+| `MCP_OAUTH_REFRESH_TTL_DAYS` | security | backend | int 1..365 |  | R | T5 | `30` |
+| `MCP_OAUTH_RESOURCE_URL` | security | backend | url |  | R | T5 |  |
 | `ACTION_EGRESS_ALLOW` | services | actions_executor | str |  | R | T5 |  |
 | `ACTION_EXECUTOR_KEY_ALLOWED` | services | actions_executor | bool |  | R | T5 | `true` |
 | `ACTION_ISOLATION` | services | actions_executor | enum enforce/legacy |  | R | T5 | `enforce` |

@@ -17,10 +17,13 @@ from http import HTTPStatus
 from typing import Optional
 
 from backend.app.exceptions import HTTPException
+from backend.app.services.machine_methods import (  # noqa: F401 (re-exported)
+    API_KEY_METHOD,
+    is_machine_method,
+)
 from backend.app.services.mfa.service import totp_enabled
 from backend.app.services.session_service import RESPONDENT_SCOPE, SSO_METHOD
 
-API_KEY_METHOD = "api_key"
 REQUIRED_CODE = "mfa_required"
 
 
@@ -49,7 +52,9 @@ def blocks_session(workspace, user) -> bool:
     if getattr(user, "mfa", None):
         return False
     method: Optional[str] = getattr(user, "auth_method", None)
-    if method == API_KEY_METHOD:
+    # machine credentials (API keys, OAuth tokens): checked when they were
+    # made, not per call
+    if is_machine_method(method):
         return False
     if getattr(user, "session_scope", None) == RESPONDENT_SCOPE:
         return False

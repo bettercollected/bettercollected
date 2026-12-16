@@ -115,6 +115,12 @@ NO_DOCUMENT_CLASS = {
     "form_report_views",
     # and the daily counts of the automatic spam check
     "captcha_daily_counts",
+    # and the MCP server's OAuth sign-in (clients, requests, grants, codes, tokens)
+    "oauth_clients",
+    "oauth_requests",
+    "oauth_grants",
+    "oauth_codes",
+    "oauth_tokens",
 }
 
 # The document classes, all on ``Record`` (every group is served from Postgres

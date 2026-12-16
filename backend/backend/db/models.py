@@ -1006,3 +1006,75 @@ class UserRecoveryCodeRow(Base, BaseRow):
         Index(None, "user_id"),
         Index(None, "factor_id"),
     )
+
+
+# -- OAuth sign-in for the MCP server (revision 0042, docs/mcp-oauth-design.md) --
+class OAuthClientRow(Base, BaseRow):
+    """A DCR registration or a cached CIMD metadata document."""
+
+    __tablename__ = "oauth_clients"
+    client_id = S.text("client_id")
+    __table_args__ = (UniqueConstraint("client_id"),)
+
+
+class OAuthRequestRow(Base, BaseRow):
+    """An authorization request waiting on the consent page (10 minutes)."""
+
+    __tablename__ = "oauth_requests"
+    expires_at = S.ts("expires_at")
+    __table_args__ = (Index(None, "expires_at"),)
+
+
+class OAuthGrantRow(Base, BaseRow):
+    """One person's consent for one client in one workspace."""
+
+    __tablename__ = "oauth_grants"
+    user_id = S.text("user_id")
+    workspace_id = S.text("workspace_id")
+    client_id = S.text("client_id")
+    expires_at = S.ts("expires_at")
+    revoked_at = S.ts("revoked_at")
+    __table_args__ = (
+        Index(None, "user_id", "workspace_id"),
+        Index(None, "workspace_id"),
+        # the purge of ended grants
+        Index(None, "expires_at"),
+        # one unrevoked grant per person, workspace and client
+        Index(
+            "uq_oauth_grants_live",
+            "user_id",
+            "workspace_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+
+class OAuthCodeRow(Base, BaseRow):
+    """An authorization code (only its hash)."""
+
+    __tablename__ = "oauth_codes"
+    code_hash = S.text("code_hash")
+    grant_id = S.text("grant_id")
+    expires_at = S.ts("expires_at")
+    __table_args__ = (
+        UniqueConstraint("code_hash"),
+        Index(None, "grant_id"),
+        Index(None, "expires_at"),
+    )
+
+
+class OAuthTokenRow(Base, BaseRow):
+    """An access or refresh token (only its hash)."""
+
+    __tablename__ = "oauth_tokens"
+    token_hash = S.text("token_hash")
+    grant_id = S.text("grant_id")
+    kind = S.text("kind")
+    expires_at = S.ts("expires_at")
+    __table_args__ = (
+        UniqueConstraint("token_hash"),
+        Index(None, "grant_id"),
+        Index(None, "expires_at"),
+    )

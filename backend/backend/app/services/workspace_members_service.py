@@ -448,6 +448,8 @@ class WorkspaceMembersService:
                 removal.keys,
                 keys_recorded,
             )
+            # and their OAuth connections of the MCP server in this workspace
+            await self._api_key_lifecycle.revoke_member_grants(workspace_id, user_id)
         for form_id in sorted(set(removal.forms) - set(forms)):
             # a form the member created between the look and the removal
             await audit.record(

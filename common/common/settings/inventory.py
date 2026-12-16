@@ -842,6 +842,24 @@ ENV_ONLY_INVENTORY: Tuple[SettingSpec, ...] = (
     _bool("API_KEY_ROLES_ENABLED", "security", (BACKEND,), False,
           "API key roles and form scope: on, or off (no new limits can be set; saved ones still "
           "apply). Environment only until released.", tier=T5),
+    # OAuth sign-in for the MCP server (docs/mcp-oauth-design.md). Held in the
+    # environment while the feature is built up, like FORM_ACCESS_ENABLED.
+    _bool("MCP_OAUTH_ENABLED", "security", (BACKEND,), False,
+          "OAuth sign-in for the MCP server: on (OAuth access tokens are accepted besides API "
+          "keys), or off (API keys only). Environment only until released.", tier=T5),
+    _url("MCP_OAUTH_RESOURCE_URL", "security", (BACKEND,),
+         "The MCP server's public address with the trailing slash "
+         "(https://<host>/api/v1/mcp/): the audience OAuth tokens are bound to. Unset: every "
+         "token is refused.", tier=T5),
+    _int("MCP_OAUTH_ACCESS_TTL_SECONDS", "security", (BACKEND,), 3600, 60, 86400,
+         "Lifetime of an MCP OAuth access token.", tier=T5),
+    _int("MCP_OAUTH_REFRESH_TTL_DAYS", "security", (BACKEND,), 30, 1, 365,
+         "Lifetime of an MCP OAuth refresh token, renewed by each use.", tier=T5),
+    _int("MCP_OAUTH_REFRESH_MAX_DAYS", "security", (BACKEND,), 90, 1, 3650,
+         "Longest an MCP OAuth connection lasts before the person signs in again.", tier=T5),
+    _int("MCP_OAUTH_REFRESH_GRACE_SECONDS", "security", (BACKEND,), 10, 0, 60,
+         "Seconds in which a client that retries a refresh gets the same new tokens instead "
+         "of the connection being revoked (0 = off).", tier=T5),
     # Held in the environment while the feature is built up, like FORM_ACCESS_ENABLED.
     _bool("FORM_PROMOTION_ENABLED", "features", (BACKEND,), False,
           "Copy a form's structure to another workspace as a draft (promotion between "

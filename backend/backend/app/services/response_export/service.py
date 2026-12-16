@@ -528,6 +528,7 @@ class ResponseExportService:
         key_id: str,
         channel: str,
         rows: int,
+        actor_id: Optional[str] = None,
     ) -> None:
         """One audit entry for a read of responses through a workspace API key
         (``channel`` ``api_key`` for the REST API, ``mcp`` for the MCP server):
@@ -544,7 +545,8 @@ class ResponseExportService:
             ResponseExportDocument(
                 workspace_id=workspace_id,
                 form_id=form_id,
-                actor_id=f"api-key:{key_id}",
+                # an OAuth token's caller passes its own (api_access.key_actor)
+                actor_id=actor_id or f"api-key:{key_id}",
                 channel=channel,
                 kind=ExportKind.STREAM,
                 status=ExportStatus.COMPLETED,

@@ -49,8 +49,12 @@ def test_upgrade_adds_the_table_and_downgrade_removes_only_it(scratch_url):
 
     command.upgrade(config, "0040")
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == [TABLE]
-    # exactly what the models declare, but for what 0041 adds (the spam check's counts)
-    assert [d for d in asyncio.run(_diff(scratch_url)) if "captcha_daily_counts" not in repr(d)] == []
+    # exactly what the models declare, but for what 0041 and 0042 add (the spam check's counts, the MCP OAuth tables)
+    assert [
+        d
+        for d in asyncio.run(_diff(scratch_url))
+        if "captcha_daily_counts" not in repr(d) and "oauth_" not in repr(d)
+    ] == []
 
     # the spine columns are read from the document
     _run(scratch_url, _view(V1, scope="form", owner="u9"))

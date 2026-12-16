@@ -236,6 +236,21 @@ async def test_api_keys_are_machine_credentials_and_stay_as_they_are(
     assert reply.status_code == 200, reply.text
 
 
+async def test_mcp_oauth_tokens_are_machine_credentials_too(
+    client, required, monkeypatch
+):
+    """A connection granted before the requirement keeps working per call
+    (the policy was checked at consent; switching SSO on revokes connections,
+    see tests/app/mcp_oauth/test_lifecycle.py)."""
+    from tests.app.controllers.test_mcp_server import _call_tool
+    from tests.app.mcp_oauth.helpers import connect, switch_on
+
+    switch_on(monkeypatch)
+    _grant, pair = await connect(container.mcp_oauth_service(), required, testUser)
+    result = await _call_tool(client, pair.access_token, "list_forms", {})
+    assert not result.get("isError"), result
+
+
 async def test_a_key_named_like_an_address_on_the_domain_is_not_a_session(
     client, required
 ):

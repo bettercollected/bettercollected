@@ -41,6 +41,8 @@ from backend.app.services.api_key_roles.model import (
     row_ceiling,
 )
 from backend.app.services.form_access.mode import form_access_enabled
+from backend.app.services.machine_methods import OAUTH_METHOD
+from backend.app.services.mcp_oauth.key import is_oauth_key
 from backend.app.services.form_access.model import FormPermissions
 from backend.app.services.request_context import current_request
 
@@ -75,8 +77,34 @@ def _c():
 
 
 def _ceiling(key: WorkspaceAPIKeyDocument) -> Optional[FrozenSet[Permission]]:
-    """The most the key's role lets it do (``None``: no role, as its creator)."""
+    """The most the key's role lets it do (``None``: no role, as its creator).
+    An OAuth token has no role: its ceiling is what its granted scopes allow
+    (``token_ceiling``), so inside a tool it never acts with more of the
+    person's rights than they granted."""
+    if is_oauth_key(key):
+        return token_ceiling(key.scopes)
     return role_ceiling(key.role, key.scopes)
+
+
+# What a scope of an OAuth token allows inside the tools, besides the
+# permissions the scope itself is checked against (SCOPE_PERMISSIONS): making
+# a form is part of writing forms (create_form, build_form_from_outline), and
+# reading a form's answers or deletion requests needs seeing the form.
+TOKEN_SCOPE_EXTRA: Dict[str, Tuple[Permission, ...]] = {
+    "forms:write": (Permission.FORM_READ, Permission.FORM_CREATE),
+    "responses:read": (Permission.FORM_READ,),
+    "deletion_requests:read": (Permission.FORM_READ,),
+}
+
+
+def token_ceiling(scopes: Iterable[str]) -> FrozenSet[Permission]:
+    """The most an OAuth token may do: the permissions of its granted scopes.
+    An unknown scope adds nothing."""
+    held: set = set()
+    for scope in scopes:
+        held.update(SCOPE_PERMISSIONS.get(scope, ()))
+        held.update(TOKEN_SCOPE_EXTRA.get(scope, ()))
+    return frozenset(held)
 
 
 def _has_limits(key: WorkspaceAPIKeyDocument) -> bool:
@@ -98,13 +126,32 @@ def acting_user(key: WorkspaceAPIKeyDocument, *, with_ceiling: bool = True) -> U
     # auth_method "api_key": a machine credential, which the workspace's
     # single sign-on requirement does not cover (services/sso/policy.py)
     ceiling = _ceiling(key) if with_ceiling else None
+    key_ceiling = None if ceiling is None else frozenset(p.value for p in ceiling)
+    if is_oauth_key(key):
+        # an OAuth access token of the MCP server (services/mcp_oauth): the
+        # person who granted it, a machine credential like a key
+        return User(
+            id=key.created_by,
+            sub=f"oauth:{key.client_id}",
+            roles=["FORM_CREATOR"],
+            auth_method=OAUTH_METHOD,
+            key_ceiling=key_ceiling,
+        )
     return User(
         id=key.created_by,
         sub=f"api-key:{key.name}",
         roles=["FORM_CREATOR"],
         auth_method="api_key",
-        key_ceiling=None if ceiling is None else frozenset(p.value for p in ceiling),
+        key_ceiling=key_ceiling,
     )
+
+
+def key_actor(key: WorkspaceAPIKeyDocument) -> str:
+    """Who a key is in an audit entry: ``api-key:<id>``, or ``oauth-grant:<id>``
+    for an OAuth token (ids only, never a secret or a name)."""
+    if is_oauth_key(key):
+        return f"oauth-grant:{key.grant_id}"
+    return f"api-key:{key.id}"
 
 
 def _creator(key: WorkspaceAPIKeyDocument) -> User:
@@ -355,9 +402,11 @@ async def audit_key_call(
     """One audit entry per call (``mcp_audit_logs``); ids and counts only,
     never content. Never raises: auditing must not break a call."""
     try:
+        oauth = is_oauth_key(key)
         await _c().mcp_audit_log_repo().add(
             workspace_id=key.workspace_id,
-            key_id=str(key.id),
+            # an OAuth token's entry names its connection instead of a key
+            **({"grant_id": str(key.grant_id)} if oauth else {"key_id": str(key.id)}),
             tool=tool,
             ok=ok,
             detail=detail[:300],

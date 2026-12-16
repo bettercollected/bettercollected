@@ -103,6 +103,13 @@ ENV_ONLY_KEYS = frozenset(
         "FORM_PROMOTION_ENABLED",
         # held until reports on a form's answers are released
         "REPORTING_ENABLED",
+        # held until OAuth sign-in for the MCP server is released
+        "MCP_OAUTH_ENABLED",
+        "MCP_OAUTH_RESOURCE_URL",
+        "MCP_OAUTH_ACCESS_TTL_SECONDS",
+        "MCP_OAUTH_REFRESH_TTL_DAYS",
+        "MCP_OAUTH_REFRESH_MAX_DAYS",
+        "MCP_OAUTH_REFRESH_GRACE_SECONDS",
         "DOTENV_PATH",
         "PROJECT_NAME",
         "DOCS_URL",

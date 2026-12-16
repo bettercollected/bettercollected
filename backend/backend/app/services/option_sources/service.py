@@ -55,6 +55,7 @@ from backend.app.services.option_sources import erasure
 from backend.app.services.option_sources.erasure import answer_labels
 from backend.app.services.option_sources.mode import option_sources_enabled
 from backend.app.utils.client_ip import rate_limit_key
+from backend.app.services.machine_methods import is_machine
 
 OPTION_UNAVAILABLE = "option_unavailable"
 NOT_SHARED_CODE = "option_source_not_shared"
@@ -699,7 +700,7 @@ class OptionSourceService:
             ):
                 raise invalid("That list does not exist in this workspace.")
             return
-        if getattr(user, "auth_method", None) == "api_key":
+        if is_machine(user):
             # a key's scope says what its holder may read, not the creator who
             # may point a form at another form's answers: that is set by a person
             # in the builder (or the spec API as a signed-in user), never by a key

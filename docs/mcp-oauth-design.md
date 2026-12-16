@@ -1,7 +1,8 @@
 # Design: OAuth sign-in for the MCP server, and the ChatGPT plugin
 
-Status: **reviewed, open questions decided** ([Decisions](#decisions)). Nothing
-here is built yet.
+Status: **reviewed, open questions decided** ([Decisions](#decisions)). Rollout
+PR 1 (the token store and MCP acceptance, behind `MCP_OAUTH_ENABLED`) is built;
+the rest is not.
 
 ## Why
 
@@ -119,7 +120,7 @@ So:
 
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/api/v1/mcp` (401) | any | `WWW-Authenticate: Bearer resource_metadata="<PRM URL>", scope="<scopes>"` on a missing or invalid token; `error="insufficient_scope"` with 403 when a tool needs a scope the token lacks |
+| `/api/v1/mcp` (401) | any | `WWW-Authenticate: Bearer resource_metadata="<PRM URL>", scope="<scopes>"` on a missing or invalid token (`error="invalid_token"` when one was sent). A missing scope is known only once a tool runs, inside the JSON-RPC exchange, so it is reported in the tool result (`_meta["mcp/www_authenticate"]` with `error="insufficient_scope"`), not as an HTTP 403 |
 | Protected resource metadata (RFC 9728) | GET | `resource`, `authorization_servers: [issuer]`, `scopes_supported`, `bearer_methods_supported: ["header"]` |
 | Authorization server metadata (RFC 8414) | GET | issuer, endpoints, `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `scopes_supported` (with `offline_access`), `revocation_endpoint` |
 | `/api/v1/oauth/authorize` | GET | Validates the client, `redirect_uri`, `response_type=code`, PKCE S256, `resource`, scopes and `state`, then sends the browser to the consent page |
@@ -264,10 +265,14 @@ the screen. Re-consenting updates the existing grant rather than adding one.
   and two client workers may refresh at once. Within 10 seconds of a rotation,
   presenting the rotated token again returns **the same successor pair**
   rather than revoking the grant. To return the same pair without storing
-  tokens in clear, the rotation stores the successor encrypted with the
-  existing Fernet ring (`common/configs/crypto.py`) on the rotated row, and
-  clears it when the window ends. The successor is only returned for the same
-  client, and once the successor itself has been used, the window closes early.
+  tokens in clear, the rotation stores the successor on the rotated row,
+  encrypted (Fernet) with a key derived by HMAC-SHA256 from the rotated refresh
+  token itself. Only the client holding that token can open it: a copy of the
+  database alone opens nothing, and no server key is involved, so a key
+  rotation never touches it. It is cleared when reuse is detected and deleted
+  with the row when the token expires. The successor is only returned for the
+  same client, and once the successor itself has been used, the window closes
+  early.
   Reuse after the window revokes the grant. The window is
   `MCP_OAUTH_REFRESH_GRACE_SECONDS`.
 - **Authorization code:** 60 seconds, single use, and bound to the client,
@@ -310,7 +315,16 @@ today; when one is added, it lists the user's grants.
 
 A token's caller is built like `acting_user()` builds an API key's
 (`backend/app/services/api_access.py:88`):
-`User(id=grant.user_id, auth_method="oauth", key_ceiling=permissions(granted scopes))`.
+`User(id=grant.user_id, auth_method="oauth", key_ceiling=token_ceiling(granted scopes))`.
+
+The **ceiling** (`api_access.token_ceiling`) is the permissions of the granted
+scopes (`SCOPE_PERMISSIONS`), plus what the tools of a scope need around it:
+`form.read` and `form.create` with `forms:write`, and `form.read` with
+`responses:read` and `deletion_requests:read`. Inside a tool, a token never acts
+with more of the person's rights than that, even when the person is an owner. A
+test runs the MCP server's own tool suites again with tokens in place of keys
+(`tests/app/mcp_oauth/test_tools_with_tokens.py`), so a tool that needs more
+shows up there.
 
 - **Scopes:** the four the MCP tools use, mapped to permissions through
   `SCOPE_PERMISSIONS`, plus `offline_access` (see
@@ -337,11 +351,17 @@ A token's caller is built like `acting_user()` builds an API key's
 - **Rate limits:** the existing `mcp` and `mcp-workspace` limits, with the grant
   id in place of the key id.
 - **Audit:** `MCPAuditLogDocument` (`backend/app/schemas/mcp_audit_log.py`)
-  gains an optional `grant_id`, and `key_id`, a required `str` today, becomes
-  optional; exactly one of the two is set. Readers of `key_id` (the dashboard's
-  audit view and its filters) handle a missing key, and the view shows the
-  client's name for grants. Consent, revocation and
-  refresh-reuse revocation go to the workspace audit log.
+  stays as it is, so API-key rows are stored exactly as before. A token call is
+  stored as `MCPOAuthAuditLogDocument`, a subclass that carries `grant_id` and
+  leaves `key_id` out of the stored doc; the repository reads each row back as
+  the class its doc matches. Readers of `key_id` (the dashboard's audit view and
+  its filters) handle a missing key, and the view shows the client's name for
+  grants (PR 3). Consent, revocation and refresh-reuse revocation go to the
+  workspace audit log (PR 3).
+- **Turning on MFA or SSO** revokes the workspace's grants before the change is
+  stored. Tokens skip the per-call MFA and SSO checks, so if revoking fails the
+  change is refused, rather than leaving a token that the new rule should have
+  ended.
 
 ## MCP server changes
 
@@ -349,10 +369,12 @@ A token's caller is built like `acting_user()` builds an API key's
   `bco_` tokens when `MCP_OAUTH_ENABLED` is on. A token must be live, unrevoked
   and issued for this resource. Both kinds produce the same caller object, so
   tools don't change.
-- **The 401 gains** `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`.
-  Missing scopes answer 403 with `error="insufficient_scope"`. Tool results
-  that fail on authorization carry `_meta["mcp/www_authenticate"]`, which
-  ChatGPT reads to re-run sign-in.
+- **The 401 gains** `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`
+  while `MCP_OAUTH_ENABLED` is on (none while it is off). Tool results that fail
+  on authorization, including a missing scope (`error="insufficient_scope"`),
+  carry `_meta["mcp/www_authenticate"]`, which ChatGPT reads to re-run sign-in:
+  the scope a call needs is known only once the tool runs, inside the JSON-RPC
+  exchange, so there is no HTTP 403 for it.
 - **Tool annotations,** which OpenAI requires as explicit booleans on every
   tool:
   - `readOnlyHint`: true for reads and `dry_run_ops`.
@@ -370,6 +392,7 @@ A token's caller is built like `acting_user()` builds an API key's
 | Setting | Default | Notes |
 |---|---|---|
 | `MCP_OAUTH_ENABLED` | `false` | Turns the authorization server and token acceptance on. Off: the endpoints answer 404 and the MCP server behaves as today |
+| `MCP_OAUTH_RESOURCE_URL` | unset | The MCP server's public URL with the trailing slash, the audience every token is bound to. A setting, never the request's Host header, so a request cannot pick its audience. Unset: every token is refused |
 | `MCP_OAUTH_REDIRECT_HOSTS` | `chatgpt.com,claude.ai` | Allowed https redirect hosts besides loopback, matched exactly; no wildcard |
 | `MCP_OAUTH_ACCESS_TTL_SECONDS` | `3600` | |
 | `MCP_OAUTH_REFRESH_TTL_DAYS` / `_MAX_DAYS` | `30` / `90` | |
@@ -377,7 +400,8 @@ A token's caller is built like `acting_user()` builds an API key's
 | `OPENAI_APPS_CHALLENGE` | unset | The domain verification token the webapp serves at `/.well-known/openai-apps-challenge` (plain text) |
 
 They are declared in `common/common/settings/inventory.py`, and the generated inventory
-and the Rust settings registry are updated as usual.
+and the Rust settings registry are updated as usual. Like `API_KEY_ROLES_ENABLED`,
+they are read from the environment only (tier T5) until the feature is released.
 
 ## The plugins
 
@@ -449,16 +473,18 @@ Self-hosted instances and other MCP clients keep API keys
 1. **Token store and MCP acceptance,** flag off: migration `0042`, the grant,
    code and token services (with the refresh grace window and the grant
    lifecycle hooks), the MCP middleware accepting `bco_` tokens, the SSO and
-   MFA exemptions, `key_id` made optional in the audit log, and the 401 and 403
-   headers. No user-facing change.
+   MFA exemptions, `key_id` made optional in the audit log, and the 401 header.
+   No user-facing change.
 2. **Authorization server:** metadata, `/authorize`, `/token`, `/register`
    with CIMD, `/revoke`, the redirect policy and the webapp `.well-known`
    rewrites.
 3. **Consent page and "Connected apps"** (the webapp, the decision endpoint
    with the scope rules and acknowledgement, re-consent, and revoke for users
    and admins), plus the workspace setting.
-4. **Tool annotations,** `_meta["mcp/www_authenticate"]`, and the audit log
-   showing the client.
+4. **Tool annotations,** `_meta["mcp/www_authenticate"]` (including
+   `insufficient_scope`), and the audit log showing the client. Consent,
+   revocation and refresh-reuse entries in the workspace audit log come with
+   PR 3, where a person first grants or revokes.
 5. **Release,** then turn `MCP_OAUTH_ENABLED` on in staging and test with
    ChatGPT (private) and Claude Code. Then turn it on in production.
 6. **The Claude plugin moves to OAuth** (major version), and the
