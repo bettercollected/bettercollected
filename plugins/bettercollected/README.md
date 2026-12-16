@@ -9,31 +9,73 @@ workspace's AI profile, outlining a form for your review, previewing edits
 before applying them, setting a clear purpose for the data collected, and
 handling responses as personal data.
 
-## Before you start
+## Install
 
-You need a **workspace API key**: a key starting with `bc_` that a workspace
-admin creates on the bettercollected dashboard under **AI → MCP**. Claude asks
-for it when you install the plugin and keeps it private.
+In Claude Code:
+
+```
+/plugin marketplace add bettercollected/bettercollected
+/plugin install bettercollected@bettercollected
+```
+
+## Sign in
+
+You sign in with your bettercollected account; there is no key to copy. The
+first time Claude connects, it opens bettercollected in your browser:
+
+1. Sign in to bettercollected, if you aren't already, with your workspace's
+   single sign-on or two-step verification if it requires them.
+2. On the consent screen, choose the **workspace** Claude may work in and the
+   **scopes** it gets (below). The screen names the app asking for access and
+   where it will send you back.
+3. Select **Approve**. You return to Claude, which can now use the tools.
+
+Claude stays signed in while you use it (up to 90 days), and asks you to sign
+in again after that, or when access was revoked. Connecting is open to
+workspace admins; an admin can let members connect apps too, within their own
+rights.
 
 The plugin works with the hosted service at bettercollected.com. For a
-self-hosted instance, see the
-[installation notes](https://github.com/bettercollected/bettercollected/blob/develop/docs/claude-plugin.md).
+self-hosted instance, see [Self-hosted instances](#self-hosted-instances).
 
 ## Scopes
 
-Give the key only the scopes you need:
+Grant only what you need. The consent screen offers a scope only when your own
+role in the workspace allows it:
 
-| Scope | Lets Claude | The key's creator must hold |
+| Scope | Lets Claude | You must hold |
 |---|---|---|
 | `forms:read` | list and read forms, check form specs, read the AI profile | `form.read` |
 | `forms:write` | create, edit and publish forms | `form.edit` |
 | `responses:read` | list and read responses | `response.read` and `response.export` |
 | `deletion_requests:read` | list pending deletion requests | `privacy.manage` |
+| `offline_access` | stay signed in without asking you again every hour | |
 
-A key limited to a list of forms cannot create forms and cannot carry
-`deletion_requests:read`. A key never does more than the person who created
-it may do at that moment, and every call is recorded in the workspace's API
-audit log. See [API keys](https://github.com/bettercollected/bettercollected/blob/develop/docs/api-keys.md).
+`responses:read` and `deletion_requests:read` each need an extra tick on the
+consent screen, since they show respondents' answers and contact details.
+Claude never does more than you may do at that moment: if your role changes or
+you leave the workspace, its next call is checked against your new rights.
+The workspace's audit log records when Claude is connected and when its access
+is revoked.
+
+## Revoke access
+
+On the bettercollected dashboard, open **AI → MCP** and find **Connected AI
+apps**. Under **Your connections** you can revoke your own; workspace admins
+also see **Connections in this workspace** and can revoke any of them. Revoking ends Claude's access at
+once.
+
+## Self-hosted instances
+
+The plugin always connects to the hosted service. For your own instance, add
+its MCP server to Claude yourself, with a **workspace API key** (a key starting
+with `bc_` that a workspace admin creates under **AI → MCP**) sent as a Bearer
+token in the `Authorization` header. The
+[API documentation](https://github.com/bettercollected/bettercollected/blob/develop/docs/api/README.md#mcp-server)
+shows how. The same works for other MCP clients, and for the hosted service if
+you prefer a key to signing in; see
+[API keys](https://github.com/bettercollected/bettercollected/blob/develop/docs/api-keys.md)
+for a key's scopes and limits.
 
 ## Use
 
@@ -62,6 +104,5 @@ Ask in plain words, for example:
 
 Responses are personal data. The plugin's skill tells Claude to read responses
 only when you ask, show only what you asked for, and never copy them elsewhere
-unless you ask. Give the key `responses:read` only if Claude should read
-responses at all. See the
-[privacy policy](https://bettercollected.com/privacy-policy/).
+unless you ask. Grant `responses:read` only if Claude should read responses at
+all. See the [privacy policy](https://bettercollected.com/privacy-policy/).

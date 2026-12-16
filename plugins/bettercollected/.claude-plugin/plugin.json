@@ -1,7 +1,7 @@
 {
   "name": "bettercollected",
   "displayName": "bettercollected",
-  "version": "0.2.3",
+  "version": "1.0.0",
   "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
   "author": {
     "name": "Sireto B.V.",
@@ -14,14 +14,5 @@
   "documentationUrl": "https://github.com/bettercollected/bettercollected/blob/develop/plugins/bettercollected/README.md",
   "repository": "https://github.com/bettercollected/bettercollected",
   "license": "Apache-2.0",
-  "keywords": ["forms", "surveys", "privacy", "gdpr", "consent", "mcp"],
-  "userConfig": {
-    "api_key": {
-      "type": "string",
-      "title": "Workspace API key",
-      "description": "A bettercollected workspace API key (starts with bc_). A workspace admin creates one on the dashboard under AI → MCP. Give it only the scopes you need.",
-      "required": true,
-      "sensitive": true
-    }
-  }
+  "keywords": ["forms", "surveys", "privacy", "gdpr", "consent", "mcp"]
 }

@@ -10,9 +10,11 @@ bettercollected is a privacy-friendly form builder: every form declares the
 consent to that before they submit, and they can later ask for their response
 to be deleted. Keep that promise intact in everything you build.
 
-All tools act on the one workspace the API key belongs to, with the key's
-scopes (`forms:read`, `forms:write`, `responses:read`, ...). A refusal names
-the missing scope or permission: tell the user which one, don't retry.
+All tools act on one workspace: the one the user chose when they signed in
+(or the one their API key belongs to), with the scopes granted to that
+connection (`forms:read`, `forms:write`, `responses:read`, ...). A refusal
+names the missing scope or permission: tell the user which one, don't retry.
+The user can grant more by signing in again, or ask a workspace admin.
 
 ## Before creating or editing
 

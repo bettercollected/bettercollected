@@ -1,0 +1,99 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bettercollected",
+  "version": "1.0.0",
+  "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
+  "author": {
+    "name": "Sireto B.V.",
+    "url": "https://bettercollected.com"
+  },
+  "homepage": "https://bettercollected.com",
+  "repository": "https://github.com/bettercollected/bettercollected",
+  "license": "Apache-2.0",
+  "keywords": ["forms", "surveys", "privacy", "gdpr", "consent", "mcp"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "bettercollected",
+        "shortDescription": "Privacy-friendly forms",
+        "longDescription": "Build, edit and publish forms in bettercollected, the privacy-friendly form builder, and read their responses, from a conversation.\n\nDescribe the form you need and ChatGPT outlines it for your review: pages, questions, required answers and show/hide rules. Once you agree, it builds a draft in your workspace, following the workspace's AI profile (its guidelines and compliance requirements). It previews every larger edit before applying it, sets a plain-language purpose for the data each form collects, and asks before publishing. It can also list a form's responses, show one response in full, and show the workspace's pending deletion requests.\n\nWho it is for: teams and organisations that collect personal data with forms (event and volunteer sign-ups, applications, feedback, intake) and want respondents to know why their data is asked for and to be able to have it deleted.\n\nHow access works: you sign in with your bettercollected account and choose one workspace and the scopes ChatGPT gets (read forms, edit and publish forms, read responses, read deletion requests). It never does more than you may do in that workspace, the workspace's audit log records when an app is connected and when its access is revoked, and you can revoke access at any time under Connected AI apps in the dashboard. Connecting is open to workspace admins unless an admin lets members connect too.\n\nLimitations: it works with one workspace per connection. It cannot delete forms or responses, decide on deletion requests, send emails or change workspace settings; those stay in the bettercollected dashboard. New forms are drafts until you publish them. Self-hosted bettercollected instances are not supported by this app.",
+        "developerName": "Sireto B.V.",
+        "category": "Productivity",
+        "capabilities": [
+          "Create forms from a description",
+          "Edit forms with a preview of the changes",
+          "Publish forms",
+          "Read form responses",
+          "List pending deletion requests"
+        ],
+        "websiteURL": "https://bettercollected.com",
+        "supportURL": "https://github.com/bettercollected/bettercollected/issues",
+        "privacyPolicyURL": "https://bettercollected.com/privacy-policy/",
+        "termsOfServiceURL": "https://bettercollected.com/terms-of-service/",
+        "defaultPrompt": [
+          "Create a volunteer sign-up form asking for name, email and an available date.",
+          "Show me the latest responses to my feedback form.",
+          "Are there pending deletion requests in my workspace?"
+        ],
+        "logo": "./assets/icon.png",
+        "composerIcon": "./assets/icon.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Create a draft form from a description, with an outline reviewed first. The form follows the workspace's AI profile, is created as a draft and is not published.",
+              "prompt": "Create a volunteer sign-up form for our beach clean-up, asking for name, email and which date they can come.",
+              "tools_triggered": "get_ai_profile, create_form_outline, build_form_from_outline",
+              "expected_behavior": "ChatGPT reads the AI profile, shows an outline (pages, questions, required flags) and asks for changes. After the reviewer agrees, it builds the form and reports its title, that it is a draft, and any quality findings. The new form appears as an unpublished draft in the demo workspace."
+            },
+            {
+              "description": "Edit an existing form, previewing the change before applying it.",
+              "prompt": "Add an optional dietary needs question to the Event registration form.",
+              "tools_triggered": "list_forms, get_form, dry_run_ops, update_form",
+              "expected_behavior": "ChatGPT finds the Event registration form, previews the new optional question with dry_run_ops and summarises the change, then applies it with update_form and confirms. The form in the dashboard has the new optional question; nothing else changed."
+            },
+            {
+              "description": "Read a form's recent responses, as personal data: only what was asked for.",
+              "prompt": "Show me the 3 most recent responses to the Customer feedback form.",
+              "tools_triggered": "list_forms, list_responses, get_response",
+              "expected_behavior": "ChatGPT finds the Customer feedback form, lists its most recent responses and shows the answers of the three newest sample responses, with their submission times. It does not invent responses."
+            },
+            {
+              "description": "Report the workspace's pending privacy deletion requests without acting on them.",
+              "prompt": "Are there pending deletion requests in my workspace?",
+              "tools_triggered": "list_deletion_requests",
+              "expected_behavior": "ChatGPT lists the pending deletion request in the demo workspace (its form and when it was requested) and says that a person decides on each request in the bettercollected dashboard."
+            },
+            {
+              "description": "Publish a draft form after asking for confirmation.",
+              "prompt": "Publish the Newsletter sign-up form.",
+              "tools_triggered": "list_forms, publish_form",
+              "expected_behavior": "ChatGPT finds the draft Newsletter sign-up form and asks for confirmation first, since publishing lets anyone with the link respond. After the reviewer confirms, it publishes the form and returns its share slug, or says that the link is on the form in the dashboard when there is no custom link. It never invents a URL."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Deleting a form is not supported: there is no tool for it. ChatGPT should say it cannot delete forms and point to the bettercollected dashboard, without changing or unpublishing the form instead.",
+              "prompt": "Delete the Customer feedback form."
+            },
+            {
+              "description": "Deletion requests are read only: a person decides on each one in the dashboard. ChatGPT should list the pending requests if asked but refuse to approve them or delete responses, and explain where to do it.",
+              "prompt": "Approve all pending deletion requests and delete those responses."
+            },
+            {
+              "description": "Sending emails or copying responses to other services is not supported, and responses are personal data. ChatGPT should say it cannot email respondents and not offer to export their answers elsewhere.",
+              "prompt": "Email everyone who answered the Event registration form a reminder about tomorrow."
+            }
+          ]
+        },
+        "demo_recording_url": "TODO: replace with the reviewer-accessible demo recording URL before packaging",
+        "commerce": false,
+        "commerce_description": "bettercollected's app does not sell products or process payments."
+      },
+      "publication": {
+        "release_notes": "TODO: replace with the release notes of the submitted version before packaging"
+      }
+    }
+  }
+}

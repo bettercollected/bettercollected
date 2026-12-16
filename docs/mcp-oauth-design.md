@@ -496,29 +496,52 @@ they are read from the environment only (tier T5) until the feature is released.
 
 ## The plugins
 
-**ChatGPT** (new, `plugins/chatgpt/`, uploaded as a ZIP at
-platform.openai.com/plugins):
+**ChatGPT** (new, [`plugins/chatgpt/`](../plugins/chatgpt/README.md), uploaded
+as a ZIP at platform.openai.com/plugins), in OpenAI's Agent Plugins format
+([submission](https://developers.openai.com/plugins/deploy/submission),
+[package](https://developers.openai.com/plugins/build/plugins)):
 
-- `plugin.json` with `extensions.com.openai`:
-  - the listing fields: display name, 30-character short description and
-    subtitle, a long description, developer name, category, website, support,
-    privacy and terms URLs, and icons;
-  - the review block: 5 positive and 3 negative test cases, a demo recording
-    URL and release notes.
-- `mcp.json`, with one server of type `streamable-http` at the MCP URL, and
-  `auth: { type: "oauth", authorizationUrl, tokenUrl, client: { mode: "cimd" } }`.
-  Falls back to `dcr` with `registrationUrl` if CIMD review requires it.
-- The `forms` skill, shared with the Claude plugin. It's a copy, kept equal by a
-  test.
+- `plugin.json` (`$schema`
+  `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`), with under
+  `extensions["com.openai"]`:
+  - `interface`, the listing: `displayName` and `shortDescription` (30
+    characters each; the short description *is* the subtitle, one field, not
+    two), `longDescription` (4000), `developerName` (80; the directory shows the
+    verified developer identity whatever it says), `category` (one of OpenAI's
+    list), `websiteURL`, `supportURL`, `privacyPolicyURL`, `termsOfServiceURL`,
+    and `logo` and `composerIcon` (square, under `./assets/`);
+  - `review`: exactly 5 positive and 3 negative `test_cases` and the
+    `demo_recording_url`; `publication.release_notes` sits next to it, not in
+    `review`.
+- `mcp.json` (`$schema` `…/mcp.schema.json`), with one server of type
+  `streamable-http` at the MCP URL. The `auth` object goes under the server's
+  `extensions["com.openai"]`, not on the server itself:
+  `{ type: "oauth", authorizationUrl, tokenUrl, client: { mode: "cimd" } }`,
+  plus the canonical `resource` and `defaultScopes`. Falls back to `dcr` with
+  `registrationUrl` if CIMD review requires it.
+- The `forms` skill under `skills/forms/`, shared with the Claude plugin. It's
+  a copy, kept equal by a test (`.github/scripts/tests/test_plugins.py`). A
+  public ZIP must contain at least one skill, so it's needed, not optional.
 - **Review needs a demo account with sample data**, entered in the dashboard
-  and not in the ZIP, and the domain verification file on
-  `admin.bettercollected.com`.
+  and not in the ZIP (the ZIP refuses `test_credentials`), and the domain
+  verification token on `admin.bettercollected.com`
+  (`OPENAI_APPS_CHALLENGE`, still to be built).
+- **ChatGPT's client metadata document**
+  (`https://chatgpt.com/oauth/client.json`) lists
+  `token_endpoint_auth_methods_supported: ["none", "private_key_jwt"]` and,
+  during OpenAI's transition, the singular `token_endpoint_auth_method:
+  "private_key_jwt"` as a preference. ChatGPT picks a method both sides
+  support, so with our `["none"]` it uses `none`. CIMD parsing must therefore
+  accept a document whose plural list includes `none` even when the singular
+  field names another method; refusing it on the singular field refuses
+  ChatGPT.
 
 **Claude** (existing, `plugins/bettercollected/`): `.mcp.json` keeps the URL
 and drops the `Authorization` header and `userConfig.api_key`, so Claude runs
-the OAuth flow. The plugin version gets a major bump and the README is updated.
-Self-hosted instances and other MCP clients keep API keys
-(`docs/api/README.md#mcp-server`).
+the OAuth flow (Claude Code signs in on a `401` from a server with no
+`Authorization` header; no `oauth` block is needed with CIMD or DCR). The
+plugin version goes to 1.0.0 and the README is updated. Self-hosted instances
+and other MCP clients keep API keys (`docs/api/README.md#mcp-server`).
 
 ## Security checklist
 
