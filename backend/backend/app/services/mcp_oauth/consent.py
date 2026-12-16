@@ -62,7 +62,6 @@ from backend.app.schemas.mcp_oauth import (
     OAuthRequestDocument,
 )
 from backend.app.schemas.workspace_audit_event import OAUTH_APP_CONNECTED
-from backend.app.services.api_access import SCOPE_PERMISSIONS
 from backend.app.services.form_access import audit
 from backend.app.services.mcp_oauth.clients import (
     LOOPBACK_HOSTS,
@@ -73,9 +72,9 @@ from backend.app.services.mcp_oauth.clients import (
 from backend.app.services.mcp_oauth.key import OFFLINE_ACCESS
 from backend.app.services.mcp_oauth.service import (
     ACKNOWLEDGED_SCOPES,
-    TOOL_SCOPES,
     McpOAuthService,
     OAuthError,
+    grantable_scopes,
     issuer,
 )
 from backend.app.services.mfa.policy import REQUIRED_CODE as MFA_REQUIRED
@@ -175,7 +174,8 @@ class McpOAuthConsent:
             return Eligibility(workspace_id, False, NOT_A_MEMBER)
         if rule == AI_APPS_ADMINS and Permission.SECURITY_MANAGE not in held:
             return Eligibility(workspace_id, False, ADMINS_ONLY)
-        scopes = [s for s in TOOL_SCOPES if set(SCOPE_PERMISSIONS[s]) <= set(held)]
+        # the same predicate as a tool's scope challenge (mcp/server.py)
+        scopes = grantable_scopes(held)
         if not scopes:
             return Eligibility(workspace_id, False, NO_SCOPE)
         return Eligibility(workspace_id, True, None, scopes + [OFFLINE_ACCESS])

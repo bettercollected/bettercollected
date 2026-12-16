@@ -196,6 +196,9 @@ async def test_a_refusal_on_the_persons_rights_gets_no_challenge(
 ):
     """Signing in again cannot give a person rights they lack in the
     workspace, so that refusal carries no challenge."""
+    # members may connect: under the default "admins only" this person's token
+    # is refused before any tool runs (test_an_admin_demoted_under_admins_only_...)
+    await container.workspace_repo().set_fields(workspace, {"ai_apps": "members"})
     person = await _member(workspace, WorkspaceRoles.VIEWER)
     _grant, pair = await _connect(
         workspace, user=person, scopes=["forms:read", "forms:write"]
@@ -215,6 +218,9 @@ async def test_a_scope_the_person_could_not_grant_gets_no_challenge(
     """The consent page never offers a Reviewer or Viewer ``responses:read``
     (no export elevation for tokens), so asking them to sign in again for it
     would only loop: the refusal carries no challenge."""
+    # members may connect: under the default "admins only" this person's token
+    # is refused before any tool runs (test_an_admin_demoted_under_admins_only_...)
+    await container.workspace_repo().set_fields(workspace, {"ai_apps": "members"})
     person = await _member(workspace, WorkspaceRoles(role))
     _grant, pair = await _connect(
         workspace, user=person, scopes=["forms:read", "offline_access"]
