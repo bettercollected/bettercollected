@@ -142,6 +142,8 @@ from backend.app.services.mcp_oauth.authorization_server import (
     McpOAuthAuthorizationServer,
 )
 from backend.app.services.mcp_oauth.clients import McpOAuthClients
+from backend.app.services.mcp_oauth.connected_apps import McpOAuthConnectedApps
+from backend.app.services.mcp_oauth.consent import McpOAuthConsent
 from backend.app.services.mcp_oauth.service import McpOAuthService
 from backend.app.services.ai.chat import FormAIChatService
 from backend.app.services.ai.proposals import FormAIProposalService
@@ -416,7 +418,7 @@ class AppContainer(containers.DeclarativeContainer):
         PostgresMcpOAuthRepository, pg_sessionmaker
     )
     mcp_oauth_service: McpOAuthService = providers.Singleton(
-        McpOAuthService, repo=mcp_oauth_repo
+        McpOAuthService, repo=mcp_oauth_repo, audit_repo=workspace_audit_repo
     )
     mcp_oauth_clients: McpOAuthClients = providers.Singleton(
         McpOAuthClients, repo=mcp_oauth_repo
@@ -535,6 +537,26 @@ class AppContainer(containers.DeclarativeContainer):
         form_access=form_access_service,
         # late: the policy needs services that need this one
         sso_policy=providers.Object(lambda: container.sso_policy_service()),
+    )
+
+    # the consent step and "Connected apps" of the MCP server's OAuth sign-in
+    mcp_oauth_consent: McpOAuthConsent = providers.Singleton(
+        McpOAuthConsent,
+        repo=mcp_oauth_repo,
+        tokens=mcp_oauth_service,
+        clients=mcp_oauth_clients,
+        authorization=authorization_service,
+        workspace_repo=workspace_repo,
+        workspace_user_repo=workspace_user_repo,
+        audit_repo=workspace_audit_repo,
+    )
+    mcp_oauth_connected_apps: McpOAuthConnectedApps = providers.Singleton(
+        McpOAuthConnectedApps,
+        repo=mcp_oauth_repo,
+        tokens=mcp_oauth_service,
+        authorization=authorization_service,
+        workspace_repo=workspace_repo,
+        audit_repo=workspace_audit_repo,
     )
 
     # the workspace default of the automatic spam check, its counts and its audit entries

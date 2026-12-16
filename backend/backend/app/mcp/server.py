@@ -967,7 +967,13 @@ async def _authenticate(token: str) -> Optional[WorkspaceAPIKeyDocument]:
     token (``bco_…``) while ``MCP_OAUTH_ENABLED`` is on (services/mcp_oauth),
     which acts as an API key of the person who granted it."""
     if token.startswith(ACCESS_PREFIX):
-        return await _c().mcp_oauth_service().authenticate(token)
+        key = await _c().mcp_oauth_service().authenticate(token)
+        # the workspace's "who may connect AI apps" rule, on every call: a
+        # person no longer allowed (an admin demoted under "admins only") loses
+        # the connection, which is revoked
+        if key is not None and not await _c().mcp_oauth_connected_apps().admit(key):
+            return None
+        return key
     try:
         return await APIKeyService.authenticate(token)
     except HTTPException:

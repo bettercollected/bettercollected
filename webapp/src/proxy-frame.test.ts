@@ -106,6 +106,20 @@ describe('which pages may be framed by whom', () => {
         expect(await csp('/my.ws/forms/contact', 'forms.example.test')).toBeNull();
     });
 
+    it("lets no site frame an AI app's consent page, this one included", async () => {
+        for (const path of ['/oauth/authorize?request=req_1', '/oauth/authorize', '/oauth/authorize/']) {
+            const reply = await answer(path, 'admin.example.test');
+            expect(reply.headers.get('content-security-policy'), path).toBe("frame-ancestors 'none'");
+            expect(reply.headers.get('x-frame-options'), path).toBe('DENY');
+        }
+        // where the dashboard and the forms share one domain too
+        env.DASHBOARD_DOMAIN = 'forms.example.test';
+        expect(await csp('/oauth/authorize?request=req_1', 'forms.example.test')).toBe("frame-ancestors 'none'");
+        // and only that page
+        env.DASHBOARD_DOMAIN = 'admin.example.test';
+        expect(await csp('/oauth/authorizex')).toBe(SELF_AND_DASHBOARD);
+    });
+
     it('does not redirect a visitor of a public page to sign-in', async () => {
         const reply = await answer('/acme', 'admin.example.test', '');
         expect(reply.status).toBe(200);

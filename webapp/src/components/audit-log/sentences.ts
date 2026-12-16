@@ -1,3 +1,4 @@
+import { clientHost, isAiAppsRule, orderScopes, OAUTH_SCOPES } from '@app/lib/mcp-oauth';
 import { AuditEntryDto, AuditLabels } from '@app/models/dtos/audit-log-dto';
 
 // One plain sentence per audit entry, in the reader's language. The server sends codes, ids and the current labels of
@@ -81,7 +82,11 @@ export const AUDIT_EVENTS = [
     'report_view_deleted',
     'report_view_shared',
     'report_view_unshared',
-    'report_exported'
+    'report_exported',
+    'oauth_app_connected',
+    'oauth_app_revoked',
+    'oauth_token_reuse',
+    'ai_apps_policy_changed'
 ] as const;
 
 /** The parts of an integration's configuration an entry may name as changed (backend `AUTOMATION_PARTS`); any other is not shown. */
@@ -193,6 +198,12 @@ export function describeEntry(entry: AuditEntryDto, { labels, t, formId: fixedFo
         // an API key with no role of its own acts as the member who made it
         if (known === 'CREATOR') return t('AUDIT_LOG.NAME.ROLE_CREATOR');
         return ['OWNER', 'ADMIN', 'EDITOR', 'REVIEWER', 'VIEWER', 'PRIVACY_OFFICER'].includes(known) ? t(`WORKSPACE_ROLES.${known}.NAME`) : t('AUDIT_LOG.NAME.ROLE_UNKNOWN');
+    };
+
+    // an AI app by a name nobody can choose: the host of its client metadata URL, else "an AI app"
+    const aiApp = (clientId: string | null | undefined): string => {
+        const host = clientHost(clientId);
+        return host ? t('AUDIT_LOG.NAME.AI_APP', { host: clean(host) }) : t('AUDIT_LOG.NAME.AI_APP_UNKNOWN');
     };
 
     // which parts of an integration changed, from the fixed vocabulary only (an unknown name is not shown)
@@ -430,6 +441,34 @@ export function describeEntry(entry: AuditEntryDto, { labels, t, formId: fixedFo
             key = entry.event.toUpperCase();
             if (entry.event === 'registration_service_updated') changedParts(entry, details);
             break;
+        case 'oauth_app_connected': {
+            key = 'OAUTH_APP_CONNECTED';
+            values = { actor, app: aiApp(entry.clientId) };
+            // the permissions by their words; a scope this page does not know is not shown
+            const scopes = orderScopes(entry.oauthScopes ?? [])
+                .filter((scope) => (OAUTH_SCOPES as readonly string[]).includes(scope))
+                .map((scope) => t(`AUDIT_LOG.SCOPE.${scope.replace(':', '_').toUpperCase()}`));
+            if (scopes.length > 0) details.push(t(`${SENTENCE}.DETAIL_SCOPES`, { scopes: scopes.join(', ') }));
+            break;
+        }
+        case 'oauth_app_revoked': {
+            const reason = { revoked_by_user: 'BY_USER', revoked_by_admin: 'BY_ADMIN', apps_restricted: 'APPS_RESTRICTED', apps_off: 'APPS_OFF' }[entry.reason ?? ''];
+            key = reason ? `OAUTH_APP_REVOKED_${reason}` : 'OAUTH_APP_REVOKED';
+            values = { actor, app: aiApp(entry.clientId) };
+            break;
+        }
+        case 'oauth_token_reuse':
+            key = 'OAUTH_TOKEN_REUSE';
+            values = { app: aiApp(entry.clientId), target };
+            break;
+        case 'ai_apps_policy_changed': {
+            const rule = (value: string | null | undefined) => (isAiAppsRule(value) ? t(`AUDIT_LOG.NAME.AI_APPS_${value.toUpperCase()}`) : '');
+            const now = rule(entry.aiApps);
+            const before = rule(entry.previousAiApps);
+            key = now ? (before ? 'AI_APPS_POLICY_CHANGED' : 'AI_APPS_POLICY_CHANGED_NO_PREVIOUS') : 'AI_APPS_POLICY_CHANGED_UNKNOWN';
+            values = { actor, rule: now, previous: before };
+            break;
+        }
         case 'sso_break_glass_sign_in':
             key = 'SSO_BREAK_GLASS_SIGN_IN';
             break;

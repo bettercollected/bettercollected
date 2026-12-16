@@ -177,6 +177,26 @@ CAPTCHA_SETTING_CHANGED = "captcha_setting_changed"
 # theme now, ``previous_app_theme`` the one it replaced: ``daybreak`` /
 # ``pigment``)
 APP_THEME_CHANGED = "app_theme_changed"
+# AI apps connected through the MCP server's OAuth sign-in (services/mcp_oauth):
+# the grant and the client (``grant_id``; ``client_id``, a client metadata URL
+# or a registered ``bcc_…`` id), the granted scopes (``oauth_scopes``, enum
+# values) and, for a revocation, its ``reason``. Never a token or a code.
+# OAUTH_APP_CONNECTED: a person consented (stored before the grant is made).
+OAUTH_APP_CONNECTED = "oauth_app_connected"
+# OAUTH_APP_REVOKED: the person or an admin revoked it, or a workspace rule
+# ended it (``reason``)
+OAUTH_APP_REVOKED = "oauth_app_revoked"
+# a refresh token or a code was used again: the grant was revoked (system)
+OAUTH_TOKEN_REUSE = "oauth_token_reuse"
+# who may connect AI apps (``ai_apps`` now, ``previous_ai_apps`` before:
+# ``admins``, ``members``, ``off``)
+AI_APPS_POLICY_CHANGED = "ai_apps_policy_changed"
+OAUTH_EVENTS = (
+    OAUTH_APP_CONNECTED,
+    OAUTH_APP_REVOKED,
+    OAUTH_TOKEN_REUSE,
+    AI_APPS_POLICY_CHANGED,
+)
 SETTINGS_EVENTS = (
     SSO_CONNECTION_CREATED,
     SSO_CONNECTION_ENABLED,
@@ -308,6 +328,7 @@ ALL_KINDS = (
     + ACCESS_EVENTS
     + MEMBER_FORM_EVENTS
     + API_KEY_EVENTS
+    + OAUTH_EVENTS
     + PROMOTION_EVENTS
     + SETTINGS_EVENTS
     + AUTOMATION_EVENTS
@@ -396,6 +417,12 @@ class WorkspaceAuditEventDocument(Record):
     previous_app_theme: Optional[str] = None
     # AUTOMATION_EVENTS: the email action or case-system service (ids), and
     # which parts of the configuration changed (``AUTOMATION_PARTS``)
+    # OAUTH_EVENTS: the grant, its client and scopes, the AI apps rule
+    grant_id: Optional[str] = None
+    client_id: Optional[str] = None
+    oauth_scopes: Optional[List[str]] = None
+    ai_apps: Optional[str] = None
+    previous_ai_apps: Optional[str] = None
     action_id: Optional[str] = None
     service_id: Optional[str] = None
     changed: Optional[List[str]] = None

@@ -95,7 +95,11 @@ const SAMPLES: Record<(typeof AUDIT_EVENTS)[number], Partial<AuditEntryDto>> = {
     report_view_deleted: { actorId: 'u_sanne', formId: 'f_join', viewId: 'v_1', viewScope: 'form' },
     report_view_shared: { actorId: 'u_pim', formId: 'f_join', viewId: 'v_1', viewScope: 'form', changed: ['scope'] },
     report_view_unshared: { actorId: 'u_pim', formId: 'f_join', viewId: 'v_1', viewScope: 'private', changed: ['scope'] },
-    audit_log_exported: { actorId: 'u_sanne', exportFormat: 'csv', count: 120 }
+    audit_log_exported: { actorId: 'u_sanne', exportFormat: 'csv', count: 120 },
+    oauth_app_connected: { actorId: 'u_sanne', clientId: 'https://chatgpt.com/oauth/client.json', oauthScopes: ['forms:read', 'responses:read', 'offline_access'] },
+    oauth_app_revoked: { actorId: 'u_sanne', clientId: 'https://claude.ai/oauth/claude-code-client-metadata', reason: 'revoked_by_user' },
+    oauth_token_reuse: { targetUserId: 'u_pim', clientId: 'https://chatgpt.com/oauth/client.json', reason: 'refresh_token_reuse' },
+    ai_apps_policy_changed: { actorId: 'u_sanne', aiApps: 'members', previousAiApps: 'admins' }
 };
 
 const entry = (event: string, extra: Partial<AuditEntryDto> = {}): AuditEntryDto => ({ id: 'e1', event, at: '2026-11-01T12:00:00Z', ...extra });
@@ -307,5 +311,48 @@ describe('saved report views', () => {
     it('lists which parts of a changed view changed, from the fixed vocabulary', () => {
         expect(say('en', entry('report_view_updated', SAMPLES.report_view_updated)).text).toContain('(changed: name, cards and filters)');
         expect(say('en', entry('report_view_updated', { ...SAMPLES.report_view_updated, changed: ['name', 'password'] })).text).not.toContain('password');
+    });
+});
+
+describe('AI apps connected through OAuth sign-in', () => {
+    const chatgpt = 'https://chatgpt.com/oauth/client.json';
+
+    it('names an app by the host of its client metadata URL, else "an AI app", never by a registered id', () => {
+        expect(say('en', entry('oauth_app_connected', { actorId: 'u_sanne', clientId: chatgpt })).text).toBe('Sanne de Vries connected the AI app chatgpt.com.');
+        const registered = say('en', entry('oauth_app_connected', { actorId: 'u_sanne', clientId: 'bcc_abc123' })).text;
+        expect(registered).toBe('Sanne de Vries connected an AI app.');
+        expect(registered).not.toContain('bcc_');
+        expect(say('en', entry('oauth_app_connected', { actorId: 'u_sanne', clientId: 'http://localhost:3000/client' })).text).toBe('Sanne de Vries connected an AI app.');
+        expect(say('nl', entry('oauth_app_connected', { actorId: 'u_sanne', clientId: chatgpt })).text).toBe('Sanne de Vries koppelde de AI-app chatgpt.com.');
+    });
+
+    it('lists the permissions granted in words, leaving out a scope it does not know', () => {
+        expect(say('en', entry('oauth_app_connected', SAMPLES.oauth_app_connected)).text).toBe('Sanne de Vries connected the AI app chatgpt.com (permissions: read forms, read responses, stay connected).');
+        expect(say('nl', entry('oauth_app_connected', { ...SAMPLES.oauth_app_connected, oauthScopes: ['deletion_requests:read', 'forms:write', 'admin:all'] })).text).toBe(
+            'Sanne de Vries koppelde de AI-app chatgpt.com (toestemmingen: formulieren maken en bewerken, verwijderverzoeken lezen).'
+        );
+    });
+
+    it('says why a connection ended', () => {
+        const revoked = (reason?: string) => say('en', entry('oauth_app_revoked', { actorId: 'u_sanne', clientId: chatgpt, reason })).text;
+        expect(revoked('revoked_by_user')).toBe('Sanne de Vries disconnected the AI app chatgpt.com.');
+        expect(revoked('revoked_by_admin')).toBe('Sanne de Vries revoked a connection of the AI app chatgpt.com.');
+        expect(revoked('apps_restricted')).toBe('A connection of the AI app chatgpt.com ended because only admins may connect AI apps now.');
+        expect(revoked('apps_off')).toBe('A connection of the AI app chatgpt.com ended because AI apps were turned off.');
+        expect(revoked('sso_required')).toBe('A connection of the AI app chatgpt.com was revoked.');
+        expect(revoked(undefined)).toBe('A connection of the AI app chatgpt.com was revoked.');
+        expect(say('nl', entry('oauth_app_revoked', { actorId: 'u_sanne', clientId: 'bcc_x', reason: 'apps_off' })).text).toBe('Een koppeling van een AI-app is beëindigd omdat AI-apps zijn uitgezet.');
+    });
+
+    it('words a reused sign-in token with the person whose connection it ended', () => {
+        expect(say('en', entry('oauth_token_reuse', SAMPLES.oauth_token_reuse)).text).toBe('A reused sign-in token ended the connection of the AI app chatgpt.com for Pim Jansen.');
+        expect(say('en', entry('oauth_token_reuse', { targetUserId: 'u_left' })).text).toBe('A reused sign-in token ended the connection of an AI app for a member who has left.');
+    });
+
+    it('words a change of who may connect AI apps, and says less when the values are missing or unknown', () => {
+        expect(say('en', entry('ai_apps_policy_changed', SAMPLES.ai_apps_policy_changed)).text).toBe('Sanne de Vries changed who may connect AI apps from admins only to all members.');
+        expect(say('nl', entry('ai_apps_policy_changed', { actorId: 'u_sanne', aiApps: 'off', previousAiApps: 'members' })).text).toBe('Sanne de Vries wijzigde wie AI-apps mag koppelen van alle leden naar niemand.');
+        expect(say('en', entry('ai_apps_policy_changed', { actorId: 'u_sanne', aiApps: 'off' })).text).toBe('Sanne de Vries set who may connect AI apps to no one.');
+        expect(say('en', entry('ai_apps_policy_changed', { actorId: 'u_sanne', aiApps: '<b>x</b>', previousAiApps: 'admins' })).text).toBe('Sanne de Vries changed who may connect AI apps.');
     });
 });

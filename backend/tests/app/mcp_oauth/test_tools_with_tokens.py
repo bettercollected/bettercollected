@@ -7,6 +7,8 @@ makes their credential is swapped."""
 import pytest
 
 from backend.app.container import container
+from backend.app.services.mcp_oauth import connected_apps
+from backend.app.services.mcp_oauth.consent import AI_APPS_MEMBERS
 from backend.app.services.mcp_oauth.service import ACKNOWLEDGED_SCOPES, TOKEN_SCOPES
 from tests.app.controllers import (
     test_mcp_form_spec,
@@ -48,6 +50,13 @@ async def _make_token(workspace_id, scopes, user=testUser):
 def tokens_instead_of_keys(oauth_on, monkeypatch):
     for module in (test_mcp_server, test_mcp_form_spec, test_mcp_publish_refusal):
         monkeypatch.setattr(module, "_make_key", _make_token)
+    # the suites' tokens belong to members of every role, as their keys do: run
+    # them under "members may connect", where a token narrows to the person's
+    # rights on each call (under the default "admins only" a non-admin's token
+    # is refused outright: test_mcp_acceptance covers that)
+    monkeypatch.setattr(
+        connected_apps, "ai_apps_rule", lambda workspace: AI_APPS_MEMBERS
+    )
 
 
 class TestMCPServerWithTokens(test_mcp_server.TestMCPServer):

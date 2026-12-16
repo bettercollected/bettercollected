@@ -71,4 +71,11 @@ describe('MfaVerifyView (a workspace requires the second factor)', () => {
         expect(verifiedDestination('acme', undefined)).toBe('/acme/dashboard');
         expect(verifiedDestination('acme', '/acme/dashboardx')).toBe('/acme/dashboard');
     });
+
+    it("goes back to an AI app's consent page, which this same session opened, and to no look-alike", () => {
+        expect(verifiedDestination('acme', '/oauth/authorize?request=req_1')).toBe('/oauth/authorize?request=req_1');
+        expect(verifiedDestination('acme', '/oauth/authorize?request=req_1&x=1')).toBe('/acme/dashboard');
+        expect(verifiedDestination('acme', '/oauth/authorize')).toBe('/acme/dashboard');
+        expect(verifiedDestination('acme', 'https://evil.example/oauth/authorize?request=req_1')).toBe('/acme/dashboard');
+    });
 });

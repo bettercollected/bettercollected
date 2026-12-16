@@ -88,10 +88,13 @@ const SSO_TABS: Array<TabDefinition & { needsSso?: boolean; needsTotp?: boolean 
 
 const toTab = (base: string, { key, labelKey, path, exact }: TabDefinition): SectionTab => ({ key, labelKey, href: `${base}/${path}`, ...(exact ? { exact } : {}) });
 
-/** The AI tabs this member may use, in order: Profile, Memory, MCP, Settings. */
-export function aiTabs(workspaceName: string | undefined, can: Can): Array<SectionTab> {
+/**
+ * The AI tabs this member may use, in order: Profile, Memory, MCP, Settings. `mcpForMembers`: the member has AI apps
+ * connected here (OAuth sign-in), which the MCP tab lists for them to revoke, so they see it too.
+ */
+export function aiTabs(workspaceName: string | undefined, can: Can, { mcpForMembers = false }: { mcpForMembers?: boolean } = {}): Array<SectionTab> {
     const base = dashboardUrl(workspaceName);
-    return AI_TABS.filter((tab) => !tab.permission || can(tab.permission)).map((tab) => toTab(base, tab));
+    return AI_TABS.filter((tab) => !tab.permission || can(tab.permission) || (tab.key === 'mcp' && mcpForMembers)).map((tab) => toTab(base, tab));
 }
 
 /** Where the AI menu opens: the first tab this member may use (Memory for most members). */

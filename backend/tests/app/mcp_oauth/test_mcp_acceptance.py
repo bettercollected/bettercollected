@@ -12,6 +12,7 @@ from httpx import AsyncClient
 
 from backend.app.container import container
 from backend.app.models.enum.workspace_roles import WorkspaceRoles
+from backend.app.schemas.mcp_oauth import REVOKED_APPS_OFF, REVOKED_APPS_RESTRICTED
 from backend.app.schemas.workspace import WorkspaceDocument
 from backend.app.schemas.workspace_user import WorkspaceUserDocument
 from backend.app.services.api_access import acting_user, key_actor
@@ -240,6 +241,9 @@ async def test_rights_are_rechecked_on_every_call(
     """Granted by an Admin, the token stops reading answers once they are a
     Reviewer or Viewer: neither role exports answers, and a token gets no
     export of its own (unlike a key an admin made with that role)."""
+    # members may connect: under the default "admins only" the demotion would
+    # end the connection outright (test_an_admin_demoted_under_admins_only_...)
+    await container.workspace_repo().set_fields(workspace, {"ai_apps": "members"})
     person = await _member(workspace, WorkspaceRoles.ADMIN)
     _grant, pair = await _connect(workspace, user=person)
     args = {"form_id": workspace_form.form_id}
@@ -314,3 +318,66 @@ async def test_the_resource_url_setting_is_the_audience(
     )  # the same audience written without the slash
     forms = _tool_text(await _call_tool(client, pair.access_token, "list_forms", {}))
     assert [f["formId"] for f in forms] == [workspace_form.form_id]
+
+
+async def _demote(workspace, person, role) -> None:
+    repo = container.workspace_user_repo()
+    membership = await repo.find_workspace_user(workspace.id, RecordId(person.id))
+    membership.roles = [role]
+    await repo.save(membership)
+
+
+async def test_an_admin_demoted_under_admins_only_loses_the_connection(
+    client: AsyncClient, workspace, oauth_on
+):
+    """The default rule lets only admins connect AI apps. An admin demoted to
+    Editor (who still holds ``form.edit``, so ``forms:write`` would keep
+    working) is refused on the next call, and the connection is revoked,
+    whichever way the role changed."""
+    person = await _member(workspace, WorkspaceRoles.ADMIN)
+    grant, pair = await _connect(
+        workspace, user=person, scopes=["forms:read", "forms:write", "offline_access"]
+    )
+    assert (await _post(client, MCP_URL, pair.access_token)).status_code == 200
+
+    await _demote(workspace, person, WorkspaceRoles.EDITOR)
+
+    refused = await _post(client, MCP_URL, pair.access_token)
+    assert refused.status_code == 401
+    # a call racing the first one (it passed authentication before the grant
+    # was revoked) is refused too, and the revocation audited only once
+    racing = grant_key(grant)
+    assert await container.mcp_oauth_connected_apps().admit(racing) is False
+    stored = await container.mcp_oauth_repo().get_grant(str(grant.id))
+    assert stored.revoked_at is not None
+    assert stored.revoked_reason == REVOKED_APPS_RESTRICTED
+    revoked = [
+        e
+        for e in await container.workspace_audit_repo().many()
+        if e.event == "oauth_app_revoked" and str(e.workspace_id) == str(workspace.id)
+    ]
+    assert len(revoked) == 1
+    assert revoked[0].target_user_id == str(person.id)
+    assert revoked[0].user_id == "system"
+
+
+async def test_a_demoted_admin_keeps_the_connection_when_members_may_connect(
+    client: AsyncClient, workspace, oauth_on
+):
+    await container.workspace_repo().set_fields(workspace, {"ai_apps": "members"})
+    person = await _member(workspace, WorkspaceRoles.ADMIN)
+    _grant, pair = await _connect(workspace, user=person, scopes=["forms:read"])
+    await _demote(workspace, person, WorkspaceRoles.EDITOR)
+    assert (await _post(client, MCP_URL, pair.access_token)).status_code == 200
+
+
+async def test_connections_end_on_the_next_call_once_apps_are_off(
+    client: AsyncClient, workspace, oauth_on
+):
+    """Turning the rule off revokes every connection at once; the per-call
+    check also catches a grant the sweep missed (one stored meanwhile)."""
+    grant, pair = await _connect(workspace, scopes=["forms:read"])
+    await container.workspace_repo().set_fields(workspace, {"ai_apps": "off"})
+    assert (await _post(client, MCP_URL, pair.access_token)).status_code == 401
+    stored = await container.mcp_oauth_repo().get_grant(str(grant.id))
+    assert stored.revoked_reason == REVOKED_APPS_OFF

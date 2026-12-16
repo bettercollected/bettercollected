@@ -350,6 +350,7 @@ def test_every_field_of_a_stored_entry_is_returned_or_withheld_on_purpose():
         "widened", "method", "path", "connection_type", "directory_type", "enabled",
         "provider", "changed", "retention_months", "previous_retention_months",
         "view_id", "view_scope", "app_theme", "previous_app_theme",
+        "client_id", "oauth_scopes", "ai_apps", "previous_ai_apps",
     }
     # actor_id is user_id; at is created_at
     withheld = {
@@ -369,6 +370,8 @@ def test_every_field_of_a_stored_entry_is_returned_or_withheld_on_purpose():
         "source_form_id",
         "target_workspace_id",
         "target_form_id",
+        # an AI app connection: "Connected apps" shows it while it lives
+        "grant_id",
     }
     dto = {n for n in AuditEntryDto.model_fields}
     stored = set(WorkspaceAuditEventDocument.model_fields)

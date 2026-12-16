@@ -188,9 +188,12 @@ class McpOAuthService:
         self,
         repo: PostgresMcpOAuthRepository,
         clock: Callable[[], dt.datetime] = utcnow,
+        audit_repo=None,
     ):
         self._repo = repo
         self._clock = clock
+        # the workspace audit log, for a reused code or refresh token
+        self._audit = audit_repo
 
     # -- settings --------------------------------------------------------------
     @staticmethod
@@ -318,6 +321,8 @@ class McpOAuthService:
                 "mcp-oauth: code presented twice, grant {} revoked",
                 stored.grant_id if stored else None,
             )
+            if stored is not None:
+                await self._audit_reuse(stored.grant_id)
             raise OAuthError(
                 "invalid_grant", "The authorization code was already used."
             )
@@ -430,6 +435,7 @@ class McpOAuthService:
             logger.warning(
                 "mcp-oauth: refresh token reused, grant {} revoked", outcome.grant.id
             )
+            await self._audit_reuse(str(outcome.grant.id))
         raise OAuthError("invalid_grant", "The refresh token is invalid.")
 
     async def revoke(self, *, token: str, client_id: str) -> None:
@@ -461,6 +467,34 @@ class McpOAuthService:
         return grant_key(grant)
 
     # -- the lifecycle (services/api_key_lifecycle.py calls these) ---------------
+    async def _audit_reuse(self, grant_id: str) -> None:
+        """A reused code or refresh token revoked the grant: say so in the
+        workspace's audit log (best effort; the revocation already happened)."""
+        if self._audit is None:
+            return
+        grant = await self._repo.get_grant(str(grant_id))
+        if grant is None:
+            return
+        # imported here: the audit helpers import services that import this one
+        from backend.app.schemas.workspace_audit_event import OAUTH_TOKEN_REUSE
+        from backend.app.services.api_key_lifecycle import SystemActor
+        from backend.app.services.form_access import audit
+
+        await audit.record(
+            self._audit,
+            OAUTH_TOKEN_REUSE,
+            grant.workspace_id,
+            SystemActor("system"),
+            grant_id=str(grant.id),
+            client_id=grant.client_id,
+            target_user_id=grant.user_id,
+            reason=grant.revoked_reason,
+        )
+
+    async def revoke_grant(self, grant: OAuthGrantDocument, reason: str) -> bool:
+        """Revoke one grant, and with it every token it gave."""
+        return await self._repo.revoke_grant(str(grant.id), reason, self._clock())
+
     async def revoke_member(self, workspace_id, user_id, reason: str) -> List[str]:
         """The person's grants in this workspace (removed, deprovisioned)."""
         return await self._repo.revoke_grants(

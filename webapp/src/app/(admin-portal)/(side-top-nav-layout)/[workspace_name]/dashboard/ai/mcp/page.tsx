@@ -18,6 +18,7 @@ import { useCreateAPIKeyMutation, useGetAPIKeysQuery, useGetWorkspaceFormsQuery,
 import { selectWorkspace } from '@app/store/workspaces/slice';
 import { APIKey, keyFormScopeOf, keyRoleOf } from '@app/components/api-keys/api-key';
 import EditKeyDialog from '@app/components/api-keys/edit-key-dialog';
+import ConnectedApps from '@app/components/connected-apps/connected-apps';
 import { errorText, keyErrorText } from '@app/components/api-keys/key-errors';
 import KeyLimitsFields, { ScopeProblems, roleNameKey } from '@app/components/api-keys/key-limits-fields';
 import { KeyFormScope, KeyRole, listAllowsScope, lowestRoleFor, roleAllowsScope, scopeProblems } from '@app/components/api-keys/key-rules';
@@ -60,7 +61,8 @@ function CopyButton({ value, label }: { value: string; label: string }) {
  * The MCP tab of the AI section: the MCP endpoint and the workspace API keys,
  * the credentials external AI tools (Claude, ChatGPT, anything MCP-capable),
  * the public REST API and the SDKs use to work with this workspace.
- * The token is shown exactly once at creation; only its prefix is kept.
+ * The token is shown exactly once at creation; only its prefix is kept. Below them, the AI apps connected through
+ * OAuth sign-in (components/connected-apps), which every member sees for their own connections.
  */
 export default function APIKeysPage() {
     const { t } = useTranslation();
@@ -181,8 +183,9 @@ export default function APIKeysPage() {
 
     if (!canManageKeys) {
         return (
-            <div>
+            <div className="flex w-full flex-col gap-8">
                 <p className="text-black-600 text-sm">{t('STAFF.API_KEYS.ONLY_ADMINS')}</p>
+                <ConnectedApps />
             </div>
         );
     }
@@ -391,6 +394,7 @@ export default function APIKeysPage() {
                     </ul>
                 )}
             </div>
+            <ConnectedApps />
             {rolesOn && editing && (
                 <EditKeyDialog
                     keyItem={editing}
