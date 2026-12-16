@@ -34,7 +34,7 @@ python3 -I -m unittest discover -s .github/scripts/tests -p 'test_plugins.py'
 The package can only be submitted once OAuth is on in production
 (`MCP_OAUTH_ENABLED`, rollout step 5 in the design). Then:
 
-1. **Fill in the TODOs in `plugin.json`:**
+1. **Fill in the TODOs in `plugin.json`** (the packaging script refuses them):
    `review.demo_recording_url` (a video, reachable by the reviewers, that walks
    through the eight test cases on the demo account) and
    `publication.release_notes` (what this version is and what changed). Bump
@@ -81,13 +81,14 @@ The package can only be submitted once OAuth is on in production
 
 ## Package and submit
 
-The ZIP holds the plugin root's files directly (no folder around them), and
-only `plugin.json`, `mcp.json`, `skills/` and `assets/`, not this README:
+Build the ZIP with the packaging script. It refuses to build while
+`demo_recording_url` or `release_notes` is still a `TODO` (CI accepts them, so
+the package can live in the repository before it is ready), and zips only
+`plugin.json`, `mcp.json`, `skills/` and `assets/` at the root of the ZIP, not
+this README:
 
 ```bash
-cd plugins/chatgpt
-zip -r -X ~/bettercollected-chatgpt-$(python3 -c 'import json;print(json.load(open("plugin.json"))["version"])').zip \
-  plugin.json mcp.json skills assets
+python3 .github/scripts/package_chatgpt_plugin.py --out ~
 ```
 
 Then, in an OpenAI organization with business verification done for Sireto
