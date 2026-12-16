@@ -16,6 +16,8 @@ const environments = {
     CUSTOM_DOMAIN_APPLICATION_ID: process.env.CUSTOM_DOMAIN_APPLICATION_ID,
     CUSTOM_DOMAIN_ASSERTION_MODE: process.env.CUSTOM_DOMAIN_ASSERTION_MODE, // 'optional' during migration, 'required' (default) after
     CUSTOM_DOMAIN_ORIGIN_VERIFICATION_TOKEN: process.env.CUSTOM_DOMAIN_ORIGIN_VERIFICATION_TOKEN,
+    // OpenAI's domain verification of the ChatGPT app, served at /.well-known/openai-apps-challenge
+    OPENAI_APPS_CHALLENGE: process.env.OPENAI_APPS_CHALLENGE,
 
     ///Form Webbuilder
     FORM_PRIVACY_POLICY_URL: process.env.FORM_PRIVACY_POLICY_URL ?? 'https://bettercollected.com/privacy-policy',

@@ -27,6 +27,8 @@ const nextConfig = {
             { source: '/.well-known/oauth-protected-resource/api/v1/mcp', destination: '/api/oauth-metadata/protected-resource' },
             { source: '/.well-known/oauth-authorization-server/api/v1/oauth', destination: '/api/oauth-metadata/authorization-server' },
             { source: '/.well-known/openid-configuration/api/v1/oauth', destination: '/api/oauth-metadata/authorization-server' },
+            // OpenAI's domain verification of the ChatGPT app (OPENAI_APPS_CHALLENGE)
+            { source: '/.well-known/openai-apps-challenge', destination: '/api/openai-apps-challenge' },
             // the unpinned address of the embed script is the current version (docs/embed.md)
             { source: '/embed.js', destination: '/embed/v1.js' }
         ];
