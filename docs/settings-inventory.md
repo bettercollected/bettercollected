@@ -323,6 +323,7 @@ environment, whatever the tier.
 | `FORM_ACCESS_ENABLED` | security | backend, jobs | bool |  | R | T5 | `false` |
 | `MCP_OAUTH_ACCESS_TTL_SECONDS` | security | backend | int 60..86400 |  | R | T5 | `3600` |
 | `MCP_OAUTH_ENABLED` | security | backend | bool |  | R | T5 | `false` |
+| `MCP_OAUTH_REDIRECT_HOSTS` | security | backend | str |  | R | T5 | `chatgpt.com,claude.ai` |
 | `MCP_OAUTH_REFRESH_GRACE_SECONDS` | security | backend | int 0..60 |  | R | T5 | `10` |
 | `MCP_OAUTH_REFRESH_MAX_DAYS` | security | backend | int 1..3650 |  | R | T5 | `90` |
 | `MCP_OAUTH_REFRESH_TTL_DAYS` | security | backend | int 1..365 |  | R | T5 | `30` |

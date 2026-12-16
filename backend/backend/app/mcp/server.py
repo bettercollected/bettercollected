@@ -58,7 +58,7 @@ from backend.app.services.mcp_oauth.key import OFFLINE_ACCESS
 from backend.app.services.mcp_oauth.service import (
     ACCESS_PREFIX,
     TOOL_SCOPES,
-    configured_resource,
+    api_root,
     oauth_enabled,
 )
 from backend.app.services.form_spec.checks import check_spec_document
@@ -771,12 +771,10 @@ def www_authenticate(token_given: bool, added_slash: bool) -> Optional[str]:
     """The 401's ``WWW-Authenticate`` while OAuth sign-in is on (RFC 9728 §5.1,
     the MCP authorization spec): where the protected resource metadata is, and
     the scopes to ask for. None while it is off, or without a resource URL."""
-    resource = configured_resource() if oauth_enabled() else None
-    if resource is None:
+    root = api_root() if oauth_enabled() else None
+    if root is None:
         return None
-    # https://<host>/api/v1/mcp/ -> https://<host>/api/v1
-    api_root = resource.rstrip("/").rsplit("/", 1)[0]
-    metadata = f"{api_root}/.well-known/oauth-protected-resource"
+    metadata = f"{root}/.well-known/oauth-protected-resource"
     if added_slash:
         # the client called .../mcp: the metadata naming that URL (§3.3)
         metadata += "?form=bare"

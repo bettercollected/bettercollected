@@ -129,6 +129,19 @@ def configured_resource() -> Optional[str]:
     return canonical_resource(settings.mcp_oauth.RESOURCE_URL)
 
 
+def api_root() -> Optional[str]:
+    """``https://<host>/api/v1``, from the configured resource URL
+    (``https://<host>/api/v1/mcp/``); None without one."""
+    resource = configured_resource()
+    return resource.rstrip("/").rsplit("/", 1)[0] if resource else None
+
+
+def issuer() -> Optional[str]:
+    """The authorization server's issuer (RFC 8414): ``<api root>/oauth``."""
+    root = api_root()
+    return f"{root}/oauth" if root else None
+
+
 def oauth_enabled() -> bool:
     return bool(settings.mcp_oauth.ENABLED)
 

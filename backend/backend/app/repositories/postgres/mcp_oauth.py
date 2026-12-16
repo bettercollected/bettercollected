@@ -1,5 +1,6 @@
 """The repository of the MCP server's OAuth sign-in (Postgres only; revision
-0042, docs/mcp-oauth-design.md): grants, authorization codes and tokens.
+0042, docs/mcp-oauth-design.md): clients, authorization requests, grants,
+authorization codes and tokens.
 
 Every change that must not be half done runs in one transaction on locked
 rows: claiming a code (two requests presenting it cannot both win), rotating a
@@ -18,22 +19,26 @@ from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 from common.records.codec import decode, row_values
 from common.records.repository import RecordRepository
-from sqlalchemy import or_, select
+from sqlalchemy import TIMESTAMP, and_, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.schemas.mcp_oauth import (
     ACCESS,
+    CLIENT_CIMD,
+    CLIENT_DCR,
     REFRESH,
     REVOKED_BY_USER,
     REVOKED_CODE_REUSE,
     REVOKED_EXPIRED,
     REVOKED_REFRESH_REUSE,
+    OAuthClientDocument,
     OAuthCodeDocument,
     OAuthGrantDocument,
     OAuthRequestDocument,
     OAuthTokenDocument,
 )
 from backend.db.models import (
+    OAuthClientRow,
     OAuthCodeRow,
     OAuthGrantRow,
     OAuthRequestRow,
@@ -230,9 +235,54 @@ class PostgresMcpOAuthRepository(RecordRepository):
         ).scalar_one_or_none()
         return None if doc is None else decode(OAuthGrantDocument, doc)
 
+    # -- clients ---------------------------------------------------------------
+    async def get_client(self, client_id: str) -> Optional[OAuthClientDocument]:
+        return await self.one_of(
+            OAuthClientRow, OAuthClientDocument, OAuthClientRow.client_id == client_id
+        )
+
+    async def save_client(self, client: OAuthClientDocument) -> OAuthClientDocument:
+        """Store a client. Two first fetches of one CIMD document at once: the
+        second finds the first's row (``client_id`` is unique) and updates it."""
+        try:
+            return await self.save_document(client, OAuthClientRow)
+        except IntegrityError:
+            stored = await self.get_client(client.client_id)
+            if stored is None:
+                raise
+            client.id = stored.id
+            client.created_at = stored.created_at
+            return await self.save_document(client, OAuthClientRow)
+
+    async def purge_clients(self, now: dt.datetime, unused: dt.timedelta) -> int:
+        """Delete DCR clients unused for ``unused``, and cached CIMD documents
+        whose cache ended more than ``EXPIRED_CODE_KEEP`` ago (fetched again
+        when next used). The table is small: the times are read from the doc."""
+
+        def stamp(field):  # a datetime in the doc is {"$date": "<ISO>"}
+            return cast(
+                OAuthClientRow.doc[field]["$date"].astext, TIMESTAMP(timezone=True)
+            )
+
+        last_used = func.coalesce(stamp("last_used_at"), OAuthClientRow.created_at)
+        cache_until = stamp("cache_until")
+        kind = OAuthClientRow.doc["kind"].astext
+        return await self.delete_where(
+            or_(
+                and_(kind == CLIENT_DCR, last_used <= now - unused),
+                and_(kind == CLIENT_CIMD, cache_until <= now - EXPIRED_CODE_KEEP),
+            ),
+            row=OAuthClientRow,
+        )
+
     # -- requests (the consent page) --------------------------------------------
     async def add_request(self, request: OAuthRequestDocument) -> OAuthRequestDocument:
         return await self.save_document(request, OAuthRequestRow)
+
+    async def get_request(self, request_id: str) -> Optional[OAuthRequestDocument]:
+        return await self.one_of(
+            OAuthRequestRow, OAuthRequestDocument, OAuthRequestRow.id == str(request_id)
+        )
 
     # -- codes -----------------------------------------------------------------
     async def add_code(self, code: OAuthCodeDocument) -> None:
