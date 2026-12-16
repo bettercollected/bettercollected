@@ -35,6 +35,9 @@ REVOKED_SSO_REQUIRED = "sso_required"
 REVOKED_MFA_REQUIRED = "mfa_required"
 # reached its longest life unrevoked, and replaced by a new consent
 REVOKED_EXPIRED = "expired"
+# the workspace now lets only admins connect AI apps, or none
+REVOKED_APPS_RESTRICTED = "apps_restricted"
+REVOKED_APPS_OFF = "apps_off"
 
 
 def _aware(value: Optional[dt.datetime]) -> Optional[dt.datetime]:

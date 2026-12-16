@@ -264,6 +264,12 @@ class Workspace(WorkspaceRequestDto):
     # effective theme (``daybreak`` while the switch is off), never in a public
     # workspace response.
     app_theme: Optional[AppTheme] = None
+    # Who may connect AI apps through the MCP server's OAuth sign-in
+    # (services/mcp_oauth/consent.py): ``admins`` (None: the default),
+    # ``members`` (every member, within their own rights) or ``off``. Changed
+    # through /workspaces/{id}/security/ai-apps; not part of the public
+    # workspace response.
+    ai_apps: Optional[str] = None
 
 
 class PromotedFrom(BaseModel):

@@ -62,7 +62,8 @@ AREAS: Dict[str, Tuple[str, ...]] = {
         # a card of a form's report taken out as a file
         *E.REPORT_EXPORT_EVENTS,
     ),
-    AREA_API_KEYS: E.API_KEY_EVENTS,
+    # API keys, and the AI apps connected through OAuth sign-in
+    AREA_API_KEYS: E.API_KEY_EVENTS + E.OAUTH_EVENTS,
     # single sign-on, break-glass use, the workspace's authenticator rule and the
     # rest of its security settings
     AREA_SECURITY: (

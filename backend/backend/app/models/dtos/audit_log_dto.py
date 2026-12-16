@@ -72,6 +72,12 @@ class AuditEntryDto(CamelModel):
     # ``pigment``)
     app_theme: Optional[str] = None
     previous_app_theme: Optional[str] = None
+    # OAUTH_EVENTS: the AI app (its client id: a metadata URL or a registered
+    # id), the scopes granted and the AI apps rule (enum values)
+    client_id: Optional[str] = None
+    oauth_scopes: Optional[List[str]] = None
+    ai_apps: Optional[str] = None
+    previous_ai_apps: Optional[str] = None
     # integration entries: which parts of the configuration changed (names
     # from a fixed list, never their content)
     changed: Optional[List[str]] = None

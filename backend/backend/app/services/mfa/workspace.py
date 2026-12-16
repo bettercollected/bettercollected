@@ -207,6 +207,10 @@ class WorkspaceTotpService:
                 workspace,
                 {"require_totp": required, "updated_at": dt.datetime.now(dt.timezone.utc)},
             )
+            if required and self._oauth is not None:
+                # and again after: a consent in flight meanwhile (it checks again
+                # too, services/mcp_oauth/consent.py)
+                await self._oauth.revoke_workspaces([workspace.id], REVOKED_MFA_REQUIRED)
             await self._record(
                 TOTP_POLICY_CHANGED, workspace.id, user.id, user.sid, required=required
             )
