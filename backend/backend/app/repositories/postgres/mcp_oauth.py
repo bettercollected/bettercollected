@@ -255,7 +255,8 @@ class PostgresMcpOAuthRepository(RecordRepository):
             return await self.save_document(client, OAuthClientRow)
 
     async def purge_clients(self, now: dt.datetime, unused: dt.timedelta) -> int:
-        """Delete DCR clients unused for ``unused``, and cached CIMD documents
+        """Delete DCR clients unused for ``unused`` that have no live grant, and
+        cached CIMD documents
         whose cache ended more than ``EXPIRED_CODE_KEEP`` ago (fetched again
         when next used). The table is small: the times are read from the doc."""
 
@@ -267,9 +268,20 @@ class PostgresMcpOAuthRepository(RecordRepository):
         last_used = func.coalesce(stamp("last_used_at"), OAuthClientRow.created_at)
         cache_until = stamp("cache_until")
         kind = OAuthClientRow.doc["kind"].astext
+        # a client with a live grant stays, however long ago it last authorized:
+        # refreshing never resolves the client, and its next /authorize needs it
+        live_grant = (
+            select(OAuthGrantRow.id)
+            .where(
+                OAuthGrantRow.client_id == OAuthClientRow.client_id,
+                OAuthGrantRow.revoked_at.is_(None),
+                OAuthGrantRow.expires_at > now,
+            )
+            .exists()
+        )
         return await self.delete_where(
             or_(
-                and_(kind == CLIENT_DCR, last_used <= now - unused),
+                and_(kind == CLIENT_DCR, last_used <= now - unused, ~live_grant),
                 and_(kind == CLIENT_CIMD, cache_until <= now - EXPIRED_CODE_KEEP),
             ),
             row=OAuthClientRow,

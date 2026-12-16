@@ -14,6 +14,7 @@ from backend.app.services.mcp_oauth.clients import (
     CIMD_CACHE_MAX,
     CIMD_CACHE_MIN,
     DCR_PREFIX,
+    DCR_UNUSED_DAYS,
     McpOAuthClients,
     _cache_for,
     fetch_document,
@@ -22,7 +23,9 @@ from backend.app.services.mcp_oauth.clients import (
     redirect_uri_matches,
     validate_registration,
 )
-from backend.app.services.mcp_oauth.service import OAuthError
+from backend.app.services.mcp_oauth.service import McpOAuthService, OAuthError
+from backend.config import settings
+from common.records import RecordId
 from tests.app.mcp_oauth.helpers import CLIENT, REDIRECT, Clock
 
 CHATGPT_DOC = (
@@ -263,6 +266,30 @@ async def test_unused_registrations_and_stale_documents_are_purged():
     assert await repo.get_client(old.client_id) is None
     assert await repo.get_client(CLIENT) is None
     assert await repo.get_client(used.client_id) is not None
+
+
+async def test_a_registration_with_a_live_grant_is_kept_however_old(monkeypatch):
+    # refreshing never resolves the client, so its last use can be long ago
+    monkeypatch.setattr(settings.mcp_oauth, "REFRESH_MAX_DAYS", 400)
+    clock = Clock()
+    repo = container.mcp_oauth_repo()
+    svc = McpOAuthClients(repo, clock=clock)
+    client = (await svc.register({"redirect_uris": ["http://localhost:1/cb"]})).client
+    grant = await McpOAuthService(repo, clock=clock).grant(
+        user_id="u1",
+        workspace_id=RecordId(),
+        client_id=client.client_id,
+        client_name="Claude Code",
+        scopes=["forms:read"],
+        resource="https://bc.example.test/api/v1/mcp/",
+    )
+    clock.advance(days=DCR_UNUSED_DAYS + 1)
+    assert await svc.purge() == 0
+    assert await repo.get_client(client.client_id) is not None
+    # once the grant has ended, the unused registration goes
+    await repo.revoke_grant(str(grant.id), "revoked_by_user", clock.now)
+    assert await svc.purge() == 1
+    assert await repo.get_client(client.client_id) is None
 
 
 async def test_two_first_fetches_at_once_keep_one_row():

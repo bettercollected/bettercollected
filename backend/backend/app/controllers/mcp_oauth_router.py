@@ -24,6 +24,7 @@ from urllib.parse import parse_qs
 
 from classy_fastapi import Routable, get, post
 from fastapi import Request
+from loguru import logger
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from backend.app.container import container
@@ -109,6 +110,16 @@ async def _over_limit(request: Request, *limits) -> Optional[int]:
     for scope, limit, window, overall in limits:
         verdict = await limiter.hit(scope, "all" if overall else address, limit, window)
         if not verdict.allowed:
+            if overall:
+                # every client is refused now, not one address: say why
+                logger.warning(
+                    "mcp-oauth: the overall {} limit ({} per {} s) is reached; "
+                    "refused for {} s",
+                    scope,
+                    limit,
+                    window,
+                    verdict.retry_after,
+                )
             return verdict.retry_after
     return None
 

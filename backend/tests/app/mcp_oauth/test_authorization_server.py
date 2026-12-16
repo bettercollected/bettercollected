@@ -167,6 +167,21 @@ async def test_a_registration_outside_the_policy_is_refused(
     assert big.status_code == 400
 
 
+async def test_the_overall_registration_limit_is_logged(
+    client: AsyncClient, oauth_on, monkeypatch
+):
+    monkeypatch.setattr(
+        mcp_oauth_router, "LIMIT_REGISTER_ALL", ("mcp-oauth-register-all-test", 1, 3600)
+    )
+    warnings = []
+    monkeypatch.setattr(
+        mcp_oauth_router.logger, "warning", lambda *a, **k: warnings.append(a)
+    )
+    assert (await _register(client)).status_code == 201
+    assert (await _register(client)).status_code == 429
+    assert len(warnings) == 1 and "overall" in warnings[0][0]
+
+
 async def test_registrations_are_rate_limited(
     client: AsyncClient, oauth_on, monkeypatch
 ):
@@ -281,6 +296,8 @@ async def test_a_bad_request_goes_back_to_the_client_with_the_error(
     assert query["iss"] == ISSUER
     if "state" not in overrides:
         assert query["state"] == "s-123"
+    else:  # an oversized state is not echoed back
+        assert "state" not in query
 
 
 async def test_the_resource_may_be_sent_without_the_slash(

@@ -194,9 +194,17 @@ class McpOAuthAuthorizationServer:
             return AuthorizeResult(
                 error_redirect(redirect_uri, error.error, error.description, None)
             )
+        if state is not None and len(state) > MAX_STATE_LENGTH:
+            # not echoed back: the error URL would carry what was refused
+            return AuthorizeResult(
+                error_redirect(
+                    redirect_uri,
+                    "invalid_request",
+                    "The state parameter is too long.",
+                    None,
+                )
+            )
         try:
-            if state is not None and len(state) > MAX_STATE_LENGTH:
-                raise OAuthError("invalid_request", "The state parameter is too long.")
             if _one(params, "response_type") != "code":
                 raise OAuthError(
                     "unsupported_response_type", "Only response_type=code is supported."
