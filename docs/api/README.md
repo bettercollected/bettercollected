@@ -62,10 +62,14 @@ are already stored are still enforced) are in [API keys](../api-keys.md).
 ## MCP server
 
 The same keys work with the MCP server at `https://<your instance>/api/v1/mcp/`.
-The [Claude plugin](../../plugins/bettercollected) always connects to the hosted
-service. For your own instance, add its MCP server to Claude Code yourself, with
-the key read from an environment variable when Claude Code connects (the single
-quotes keep it out of the saved configuration):
+The [Claude plugin](../../plugins/bettercollected) and the
+[ChatGPT plugin](../../plugins/chatgpt) connect to the hosted service, where
+users sign in with their bettercollected account (OAuth) instead of using a key
+([design](../mcp-oauth-design.md)). Keys remain the way in for self-hosted
+instances and for MCP clients that don't sign in with OAuth. For your own
+instance, add its MCP server to Claude Code yourself, with the key read from an
+environment variable when Claude Code connects (the single quotes keep it out
+of the saved configuration):
 
 ```bash
 export BETTERCOLLECTED_API_KEY=bc_...
@@ -78,6 +82,12 @@ Use `https://` and end the address with `/mcp/`, trailing slash included. For a
 local stack, use `http://localhost:8000/api/v1/mcp/`. The plugin's `forms` skill
 ([`SKILL.md`](../../plugins/bettercollected/skills/forms/SKILL.md)) has guidance
 on using the tools well.
+
+A self-hosted instance that turns OAuth on (`MCP_OAUTH_ENABLED` and
+`MCP_OAUTH_RESOURCE_URL`, see [the design](../mcp-oauth-design.md#settings))
+can be added without the `--header` option; Claude Code then signs in through
+the browser. With the header, Claude Code always sends the key and never signs
+in.
 
 ## Endpoints
 

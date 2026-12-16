@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "bettercollected": {
+      "type": "streamable-http",
+      "url": "https://admin.bettercollected.com/api/v1/mcp/",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://admin.bettercollected.com/api/v1/oauth/authorize",
+            "tokenUrl": "https://admin.bettercollected.com/api/v1/oauth/token",
+            "client": { "mode": "cimd" },
+            "resource": "https://admin.bettercollected.com/api/v1/mcp/",
+            "defaultScopes": [
+              "forms:read",
+              "forms:write",
+              "responses:read",
+              "deletion_requests:read",
+              "offline_access"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
