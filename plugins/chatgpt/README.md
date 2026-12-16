@@ -61,10 +61,11 @@ The package can only be submitted once OAuth is on in production
    Connect → Connect MCP server**. It must be served as plain text (the token
    only, no JSON) at
    `https://admin.bettercollected.com/.well-known/openai-apps-challenge`.
-   That path reaches the webapp, which is meant to serve the
-   `OPENAI_APPS_CHALLENGE` setting there. **This is not built yet**: the setting
-   and the route still have to be added (design, "Settings") and deployed before
-   the challenge can pass.
+   The webapp serves it there from the `OPENAI_APPS_CHALLENGE` setting (#1619):
+   set that setting on the hosted webapp to the token, deploy, check that
+   `curl https://admin.bettercollected.com/.well-known/openai-apps-challenge`
+   prints the token alone, then verify in the portal. While the setting is unset
+   the path answers 404.
 4. **Sign-in works from ChatGPT.** Test with a private custom MCP server in
    ChatGPT against production before submitting. ChatGPT identifies itself with
    its client ID metadata document, `https://chatgpt.com/oauth/client.json`, and
