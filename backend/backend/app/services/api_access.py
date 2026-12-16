@@ -77,8 +77,34 @@ def _c():
 
 
 def _ceiling(key: WorkspaceAPIKeyDocument) -> Optional[FrozenSet[Permission]]:
-    """The most the key's role lets it do (``None``: no role, as its creator)."""
+    """The most the key's role lets it do (``None``: no role, as its creator).
+    An OAuth token has no role: its ceiling is what its granted scopes allow
+    (``token_ceiling``), so inside a tool it never acts with more of the
+    person's rights than they granted."""
+    if is_oauth_key(key):
+        return token_ceiling(key.scopes)
     return role_ceiling(key.role, key.scopes)
+
+
+# What a scope of an OAuth token allows inside the tools, besides the
+# permissions the scope itself is checked against (SCOPE_PERMISSIONS): making
+# a form is part of writing forms (create_form, build_form_from_outline), and
+# reading a form's answers or deletion requests needs seeing the form.
+TOKEN_SCOPE_EXTRA: Dict[str, Tuple[Permission, ...]] = {
+    "forms:write": (Permission.FORM_READ, Permission.FORM_CREATE),
+    "responses:read": (Permission.FORM_READ,),
+    "deletion_requests:read": (Permission.FORM_READ,),
+}
+
+
+def token_ceiling(scopes: Iterable[str]) -> FrozenSet[Permission]:
+    """The most an OAuth token may do: the permissions of its granted scopes.
+    An unknown scope adds nothing."""
+    held: set = set()
+    for scope in scopes:
+        held.update(SCOPE_PERMISSIONS.get(scope, ()))
+        held.update(TOKEN_SCOPE_EXTRA.get(scope, ()))
+    return frozenset(held)
 
 
 def _has_limits(key: WorkspaceAPIKeyDocument) -> bool:
@@ -379,8 +405,8 @@ async def audit_key_call(
         oauth = is_oauth_key(key)
         await _c().mcp_audit_log_repo().add(
             workspace_id=key.workspace_id,
-            key_id=None if oauth else str(key.id),
-            grant_id=str(key.grant_id) if oauth else None,
+            # an OAuth token's entry names its connection instead of a key
+            **({"grant_id": str(key.grant_id)} if oauth else {"key_id": str(key.id)}),
             tool=tool,
             ok=ok,
             detail=detail[:300],

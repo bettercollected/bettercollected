@@ -3,11 +3,14 @@
 reuse, rotating refresh tokens with the retry grace window, revocation, the
 grant's longest life and the purge. Real Postgres, a clock the test moves."""
 
+import asyncio
+
 import pytest
 
 from backend.app.container import container
 from backend.app.schemas.mcp_oauth import (
     REVOKED_CODE_REUSE,
+    REVOKED_EXPIRED,
     REVOKED_REFRESH_REUSE,
 )
 from backend.app.services.mcp_oauth.service import (
@@ -98,6 +101,31 @@ async def test_consenting_again_updates_the_live_grant(workspace):
     assert again.responses_read_acknowledged_at is None
 
 
+async def test_two_consents_at_once_leave_one_live_grant(workspace):
+    clock = Clock()
+    svc = service(clock)
+    grants = await asyncio.gather(
+        *(granted(svc, workspace, testUser, scopes=["forms:read"]) for _ in range(4))
+    )
+    assert len({g.id for g in grants}) == 1
+    live = await container.mcp_oauth_repo().live_grants(
+        workspace_id=workspace.id, now=clock.now
+    )
+    assert [g.id for g in live if g.client_id == CLIENT] == [grants[0].id]
+
+
+async def test_consenting_after_the_grants_longest_life_makes_a_new_grant(workspace):
+    clock = Clock()
+    svc = service(clock)
+    old = await granted(svc, workspace, testUser)
+    clock.advance(days=settings.mcp_oauth.REFRESH_MAX_DAYS, seconds=1)
+    new = await granted(svc, workspace, testUser)
+    assert new.id != old.id
+    ended = await stored_grant(old)
+    assert ended.revoked_at is not None
+    assert ended.revoked_reason == REVOKED_EXPIRED
+
+
 # -- the code ------------------------------------------------------------------------
 async def test_a_code_exchanges_once_for_tokens_bound_to_the_grant(workspace, oauth_on):
     svc = service(Clock())
@@ -144,6 +172,23 @@ async def test_a_code_that_does_not_match_its_request_is_refused(workspace, wron
     with pytest.raises(OAuthError) as refused:
         await svc.exchange_code(**args)
     assert refused.value.error in ("invalid_grant", "invalid_target")
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+async def test_a_code_exchange_without_the_resource_is_refused(workspace, missing):
+    svc = service(Clock())
+    grant = await granted(svc, workspace, testUser)
+    verifier, challenge = pkce()
+    code = await svc.issue_code(grant, redirect_uri=REDIRECT, code_challenge=challenge)
+    with pytest.raises(OAuthError) as refused:
+        await svc.exchange_code(
+            code=code,
+            client_id=CLIENT,
+            redirect_uri=REDIRECT,
+            code_verifier=verifier,
+            resource=missing,
+        )
+    assert refused.value.error == "invalid_target"
 
 
 async def test_the_resource_may_be_sent_with_or_without_the_slash(workspace):

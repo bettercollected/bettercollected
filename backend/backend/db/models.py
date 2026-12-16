@@ -1039,6 +1039,15 @@ class OAuthGrantRow(Base, BaseRow):
         Index(None, "workspace_id"),
         # the purge of ended grants
         Index(None, "expires_at"),
+        # one unrevoked grant per person, workspace and client
+        Index(
+            "uq_oauth_grants_live",
+            "user_id",
+            "workspace_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
     )
 
 

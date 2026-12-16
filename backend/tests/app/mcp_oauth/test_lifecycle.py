@@ -18,6 +18,7 @@ from backend.app.schemas.mcp_oauth import (
     REVOKED_WORKSPACE_DELETED,
 )
 from backend.app.services import workspace_service
+from backend.app.services.mcp_oauth.service import McpOAuthService
 from backend.app.services.api_key_lifecycle import ApiKeyLifecycle, SystemActor
 from backend.config import settings
 from tests.app.controllers.data import testUser
@@ -28,6 +29,7 @@ from tests.app.controllers.test_api_key_revocation import (  # noqa: F401 — fi
     remove,
 )
 from tests.app.controllers.test_sso_every_request import (  # noqa: F401 — fixtures
+    _cookies,
     _require,
     sso_on,
     sso_workspace,
@@ -146,3 +148,54 @@ async def test_requiring_sso_revokes_the_workspaces_connections(
     await _require(client, sso_workspace)
     assert await _reason(grant) == REVOKED_SSO_REQUIRED
     assert await _reason(other) is None
+
+
+class _RevokeFails:
+    async def __call__(self, *args, **kwargs):
+        raise RuntimeError("store down")
+
+
+async def _put_or_error(call):
+    """The reply to a request the server fails on (500), or the error the test
+    client raises for it."""
+    try:
+        return (await call()).status_code
+    except RuntimeError:
+        return 500
+
+
+async def test_a_second_factor_is_not_required_while_connections_cannot_be_revoked(
+    client: AsyncClient, workspace, monkeypatch
+):
+    monkeypatch.setattr(settings.totp, "ENABLED", True)
+    grant = await _connect(workspace, testUser)
+    monkeypatch.setattr(McpOAuthService, "revoke_workspaces", _RevokeFails())
+    status = await _put_or_error(
+        lambda: client.put(
+            f"/api/v1/workspaces/{workspace.id}/security/totp",
+            json={"required": True},
+            cookies=cookies_of_user(testUser.model_copy(update={"mfa": True})),
+        )
+    )
+    assert status >= 500
+    stored = await container.workspace_repo().get_or_404(workspace.id)
+    assert not stored.require_totp
+    assert await _reason(grant) is None
+
+
+async def test_sso_is_not_required_while_connections_cannot_be_revoked(
+    client: AsyncClient, sso_workspace, monkeypatch
+):
+    grant = await _connect(sso_workspace, testUser)
+    monkeypatch.setattr(McpOAuthService, "revoke_workspaces", _RevokeFails())
+    status = await _put_or_error(
+        lambda: client.put(
+            f"/api/v1/workspaces/{sso_workspace.id}/sso/settings",
+            json={"ssoRequired": True},
+            cookies=_cookies(testUser),
+        )
+    )
+    assert status >= 500
+    stored = await container.workspace_repo().get_or_404(sso_workspace.id)
+    assert not stored.sso_required
+    assert await _reason(grant) is None

@@ -26,6 +26,7 @@ from backend.app.schemas.api_idempotency_record import ApiIdempotencyRecordDocum
 from backend.app.schemas.create_form_prompts import CreateFormPrompt
 from backend.app.schemas.form_ai_insight import FormAIInsightDocument
 from backend.app.schemas.form_ai_session import FormAISessionDocument
+from backend.app.schemas.mcp_audit_log import MCPOAuthAuditLogDocument
 from backend.app.schemas.workspace_ai_profile import WorkspaceAIProfileDocument
 from backend.db.models import ApiIdempotencyKeyRow, McpAuditLogRow
 from common.exceptions import NotFoundError
@@ -320,6 +321,30 @@ async def test_an_mcp_audit_row_is_stored_as_before(sessions):
         "detail",
         "at",
     }
+
+
+async def test_an_oauth_call_is_stored_with_its_grant_and_no_key(sessions):
+    """A call made with an OAuth token (services/mcp_oauth) names its grant;
+    the stored doc has no ``key_id``, and reads back as the OAuth entry."""
+    repo = PostgresMcpAuditLogRepository(sessions)
+    await repo.add(
+        workspace_id=WORKSPACE, grant_id="grant-1", tool="get_form", ok=True, at=WHEN
+    )
+    await repo.add(
+        workspace_id=WORKSPACE, key_id="key-1", tool="list_forms", ok=True, at=WHEN
+    )
+    async with sessions() as session:
+        docs = (await session.execute(select(McpAuditLogRow.doc))).scalars().all()
+    by_tool = {d["tool"]: d for d in docs}
+    assert by_tool["get_form"]["grant_id"] == "grant-1"
+    assert "key_id" not in by_tool["get_form"]
+    assert "grant_id" not in by_tool["list_forms"]
+    read = {e.tool: e for e in await repo.list_by_workspace(WORKSPACE)}
+    assert isinstance(read["get_form"], MCPOAuthAuditLogDocument)
+    assert read["get_form"].grant_id == "grant-1"
+    assert read["get_form"].key_id is None
+    assert not isinstance(read["list_forms"], MCPOAuthAuditLogDocument)
+    assert read["list_forms"].key_id == "key-1"
 
 
 # -- form prompts ----------------------------------------------------------------

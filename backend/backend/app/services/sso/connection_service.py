@@ -1010,6 +1010,11 @@ class SsoConnectionService:
                     "sso_required_changed_at": now,
                 }
             )
+        if switching_on and self._oauth is not None:
+            # before the requirement is recorded and stored: tokens are not
+            # asked for SSO per call, so it must not be on while connections
+            # granted without it live. A failure here refuses the change.
+            await self._oauth.revoke_workspaces([workspace_id], REVOKED_SSO_REQUIRED)
         # Who may sign in, and with which role, is recorded first, or refused.
         # That includes turning "Require single sign-on" off: it widens
         # sign-in again, so the way out of a lockout depends on the audit store
@@ -1045,8 +1050,6 @@ class SsoConnectionService:
                 user.id,
                 sorted(k for k in fields if k != "updated_at"),
             )
-        if switching_on and self._oauth is not None:
-            await self._oauth.revoke_workspaces([workspace_id], REVOKED_SSO_REQUIRED)
         if "sso_default_role" in fields and self._on_default_role_changed:
             await self._on_default_role_changed(workspace)
         revoked = None

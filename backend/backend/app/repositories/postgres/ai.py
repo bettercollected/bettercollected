@@ -16,7 +16,10 @@ from backend.app.schemas.api_idempotency_record import (
 )
 from backend.app.schemas.form_ai_insight import FormAIInsightDocument
 from backend.app.schemas.form_ai_session import FormAISessionDocument
-from backend.app.schemas.mcp_audit_log import MCPAuditLogDocument
+from backend.app.schemas.mcp_audit_log import (
+    MCPAuditLogDocument,
+    MCPOAuthAuditLogDocument,
+)
 from backend.app.schemas.workspace_ai_profile import WorkspaceAIProfileDocument
 from backend.db.models import (
     AiPreferenceMemoryRow,
@@ -138,12 +141,37 @@ class PostgresMcpAuditLogRepository(RecordRepository):
     document = MCPAuditLogDocument
 
     async def add(self, **fields) -> MCPAuditLogDocument:
+        """An API key's entry (``key_id``), or an OAuth connection's
+        (``grant_id``, services/mcp_oauth): each is stored with only its own
+        field, so API-key entries keep their shape."""
+        if fields.get("grant_id") is not None:
+            fields.pop("key_id", None)
+            return await self.save_document(MCPOAuthAuditLogDocument(**fields))
+        fields.pop("grant_id", None)
         return await self.save_document(MCPAuditLogDocument(**fields))
 
     async def list_by_workspace(
         self, workspace_id: RecordId
     ) -> List[MCPAuditLogDocument]:
-        return await self.many(McpAuditLogRow.workspace_id == str(workspace_id))
+        async with self._session() as session:
+            docs = (
+                (
+                    await session.execute(
+                        select(McpAuditLogRow.doc)
+                        .where(McpAuditLogRow.workspace_id == str(workspace_id))
+                        .order_by(McpAuditLogRow.created_at, McpAuditLogRow.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [
+            decode(
+                MCPOAuthAuditLogDocument if "grant_id" in doc else MCPAuditLogDocument,
+                doc,
+            )
+            for doc in docs
+        ]
 
 
 class PostgresCreateFormPromptRepository(RecordRepository):

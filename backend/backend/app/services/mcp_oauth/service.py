@@ -212,25 +212,32 @@ class McpOAuthService:
         if canonical is None:
             raise OAuthError("invalid_target", "The resource is not a valid URL.")
         now = self._clock()
-        grant = await self._repo.live_grant_for(user_id, workspace_id, client_id, now)
-        if grant is None:
-            grant = OAuthGrantDocument(
-                user_id=str(user_id),
-                workspace_id=RecordId(str(workspace_id)),
-                client_id=client_id,
-                client_name=client_name,
-                resource=canonical,
-                expires_at=now + dt.timedelta(days=settings.mcp_oauth.REFRESH_MAX_DAYS),
-            )
-        grant.client_name = client_name
-        grant.scopes = scopes
-        grant.resource = canonical
-        reads = "responses:read" in scopes
-        if reads and grant.responses_read_acknowledged_at is None:
-            grant.responses_read_acknowledged_at = now
-        elif not reads:
-            grant.responses_read_acknowledged_at = None
-        return await self._repo.save_grant(grant)
+
+        def apply(grant: Optional[OAuthGrantDocument]) -> OAuthGrantDocument:
+            if grant is None:
+                grant = OAuthGrantDocument(
+                    user_id=str(user_id),
+                    workspace_id=RecordId(str(workspace_id)),
+                    client_id=client_id,
+                    client_name=client_name,
+                    resource=canonical,
+                    expires_at=now
+                    + dt.timedelta(days=settings.mcp_oauth.REFRESH_MAX_DAYS),
+                )
+            grant.client_name = client_name
+            grant.scopes = scopes
+            grant.resource = canonical
+            reads = "responses:read" in scopes
+            if reads and grant.responses_read_acknowledged_at is None:
+                grant.responses_read_acknowledged_at = now
+            elif not reads:
+                grant.responses_read_acknowledged_at = None
+            grant.updated_at = now
+            return grant
+
+        return await self._repo.consent(
+            str(user_id), workspace_id, client_id, now, apply
+        )
 
     # -- codes -------------------------------------------------------------------
     async def issue_code(
@@ -270,7 +277,12 @@ class McpOAuthService:
         resource: Optional[str],
     ) -> TokenPair:
         """``grant_type=authorization_code``. The code is used up whatever
-        follows; a code presented twice revokes its grant."""
+        follows; a code presented twice revokes its grant. ``resource`` is
+        required (RFC 8707; ChatGPT and Claude send it): the token endpoint
+        passes what the client sent, and a missing one is refused here, so no
+        caller of this service can skip it."""
+        if not resource:
+            raise OAuthError("invalid_target", "The resource parameter is required.")
         now = self._clock()
         status, stored, grant = await self._repo.claim_code(token_hash(code or ""), now)
         if status == CODE_REUSED:
@@ -291,7 +303,7 @@ class McpOAuthService:
             or not pkce_matches(code_verifier, stored.code_challenge)
         ):
             raise OAuthError("invalid_grant", "The authorization code does not match.")
-        if resource is not None and canonical_resource(resource) != stored.resource:
+        if canonical_resource(resource) != stored.resource:
             raise OAuthError(
                 "invalid_target", "The resource does not match the code's."
             )

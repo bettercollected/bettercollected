@@ -262,9 +262,7 @@ class MCPAuditLogDocument(MongoDocument):
     is visible, not implied."""
 
     workspace_id: PydanticObjectId
-    # an OAuth connection's calls carry grant_id instead (services/mcp_oauth)
-    key_id: Optional[str] = None
-    grant_id: Optional[str] = None
+    key_id: str
     tool: str
     ok: bool
     detail: Optional[str] = None

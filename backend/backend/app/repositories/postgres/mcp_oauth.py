@@ -5,7 +5,8 @@ Every change that must not be half done runs in one transaction on locked
 rows: claiming a code (two requests presenting it cannot both win), rotating a
 refresh token (two refreshes with the same token get the same successor or a
 revocation, never two live successors) and revoking a grant. Locks are always
-taken token first, then grant, so the paths cannot deadlock.
+taken on tokens (or a code) first, a token before its successor, and the grant
+last, so the paths cannot deadlock.
 
 A token is only accepted while its grant is live: revoking a grant is one row,
 and every code and token of it stops working at once.
@@ -18,12 +19,14 @@ from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 from common.records.codec import decode, row_values
 from common.records.repository import RecordRepository
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 
 from backend.app.schemas.mcp_oauth import (
     ACCESS,
     REFRESH,
     REVOKED_BY_USER,
     REVOKED_CODE_REUSE,
+    REVOKED_EXPIRED,
     REVOKED_REFRESH_REUSE,
     OAuthCodeDocument,
     OAuthGrantDocument,
@@ -108,6 +111,50 @@ class PostgresMcpOAuthRepository(RecordRepository):
 
     async def save_grant(self, grant: OAuthGrantDocument) -> OAuthGrantDocument:
         return await self.save_document(grant)
+
+    async def consent(
+        self,
+        user_id: str,
+        workspace_id,
+        client_id: str,
+        now: dt.datetime,
+        apply: Callable[[Optional[OAuthGrantDocument]], OAuthGrantDocument],
+    ) -> OAuthGrantDocument:
+        """Record a consent: the person's unrevoked grant for this client in
+        this workspace is updated by ``apply`` (re-consent), or a new one made
+        (``apply(None)``). One unrevoked grant per (person, workspace, client)
+        is guaranteed by a partial unique index; an unrevoked one past its
+        longest life is revoked first. Two consents at once: the one that loses
+        the insert retries once and updates the winner's grant."""
+        for attempt in (1, 2):
+            try:
+                async with self._session() as session, session.begin():
+                    doc = (
+                        await session.execute(
+                            select(OAuthGrantRow.doc)
+                            .where(
+                                OAuthGrantRow.user_id == str(user_id),
+                                OAuthGrantRow.workspace_id == str(workspace_id),
+                                OAuthGrantRow.client_id == str(client_id),
+                                OAuthGrantRow.revoked_at.is_(None),
+                            )
+                            .with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    current = None if doc is None else decode(OAuthGrantDocument, doc)
+                    if current is not None and not grant_is_live(current, now):
+                        self._mark_revoked(current, REVOKED_EXPIRED, now)
+                        await session.execute(
+                            self._upsert_statement(row_values(current))
+                        )
+                        current = None
+                    grant = apply(current)
+                    await session.execute(self._upsert_statement(row_values(grant)))
+                return grant
+            except IntegrityError:
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
 
     async def touch_grant(self, grant_id: str, now: dt.datetime) -> None:
         """Record a use of a live grant (``last_used_at`` only)."""
@@ -306,15 +353,16 @@ class PostgresMcpOAuthRepository(RecordRepository):
             token = await self._locked_token(session, token_hash)
             if token is None or token.kind != REFRESH or token.client_id != client_id:
                 return RefreshOutcome(REFRESH_INVALID)
+            # tokens before the grant, always (token -> successor -> grant): a
+            # refresh or revocation with the successor locks successor ->
+            # grant, so this order leaves no cycle to deadlock on
+            successor = None
+            if token.successor_id is not None:
+                successor = await self._locked_token_by_id(session, token.successor_id)
             grant = await self._locked_grant(session, token.grant_id)
             if not grant_is_live(grant, now) or token.revoked_at is not None:
                 return RefreshOutcome(REFRESH_INVALID)
             if token.rotated_at is not None:
-                successor = None
-                if token.successor_id is not None:
-                    successor = await self._locked_token_by_id(
-                        session, token.successor_id
-                    )
                 if (
                     token.grace_until is not None
                     and now < token.grace_until

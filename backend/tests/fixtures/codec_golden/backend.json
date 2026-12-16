@@ -6076,7 +6076,7 @@
   "document": "FormPluginConfigDocument"
  },
  "mcp_audit_logs/full": {
-  "checksum": "sha256:a82cee8606f535db270a17d70a2aeb529b9e38d5d9813d6fcc376b079531c477",
+  "checksum": "sha256:f4605c9ddf5836158a8426eaf0f588436d5b94498923f62f03002132cbf2c437",
   "doc": {
    "_id": {
     "$oid": "2942bd3769602f8047ef5e20"
@@ -6084,7 +6084,6 @@
    "at": "2026-03-04T05:06:07.891234+02:00",
    "created_at": "2026-01-02T03:04:05.678901+00:00",
    "detail": "MCPAuditLogDocument.detail tëxt ✓ \"quoted\" \\ line\nbreak",
-   "grant_id": "MCPAuditLogDocument.grant_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "key_id": "MCPAuditLogDocument.key_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "ok": true,
    "tool": "MCPAuditLogDocument.tool tëxt ✓ \"quoted\" \\ line\nbreak",
@@ -6096,7 +6095,7 @@
   "document": "MCPAuditLogDocument"
  },
  "mcp_audit_logs/minimal": {
-  "checksum": "sha256:50594ba110fc1ec76b3027d96da0c1bb5792c1c8815f2ee6bc1479a8b1a9f2b3",
+  "checksum": "sha256:9211a9861f5f886a6c3e4578d4fa51567c84b3ba08daec437b7bb75565a4d5bd",
   "doc": {
    "_id": {
     "$oid": "ff11851b57b373c2844dca5e"
@@ -6104,8 +6103,7 @@
    "at": "2026-03-04T05:06:07.891234+02:00",
    "created_at": "2026-01-02T03:04:05.678901+00:00",
    "detail": null,
-   "grant_id": null,
-   "key_id": null,
+   "key_id": "MCPAuditLogDocument.key_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "ok": true,
    "tool": "MCPAuditLogDocument.tool tëxt ✓ \"quoted\" \\ line\nbreak",
    "updated_at": "2026-02-03T04:05:06.789012+00:00",
@@ -6116,7 +6114,7 @@
   "document": "MCPAuditLogDocument"
  },
  "mcp_audit_logs/naive": {
-  "checksum": "sha256:5345202b6232ebc0e46e065828671b38429e5dadf9e4e8cd8a2b4b8718bd7bef",
+  "checksum": "sha256:6f90cfb9fd98e415021b71a20571080b2442a1d6a72bb8954f75aaa501d60550",
   "doc": {
    "_id": {
     "$oid": "82c493e2a287a283451af598"
@@ -6124,7 +6122,6 @@
    "at": "2026-03-04T05:06:07.891234",
    "created_at": "2026-01-02T03:04:05.678901",
    "detail": "MCPAuditLogDocument.detail tëxt ✓ \"quoted\" \\ line\nbreak",
-   "grant_id": "MCPAuditLogDocument.grant_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "key_id": "MCPAuditLogDocument.key_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "ok": true,
    "tool": "MCPAuditLogDocument.tool tëxt ✓ \"quoted\" \\ line\nbreak",
@@ -6136,7 +6133,7 @@
   "document": "MCPAuditLogDocument"
  },
  "mcp_audit_logs/nulls": {
-  "checksum": "sha256:960fa94a3f068457a2c7f12d7d3fbc574dd349aaef4637a5a8a246cf7077dafa",
+  "checksum": "sha256:f00c27fdf3c70889f3e62b689ac687e229b2defe440683b87e4cbe9648afbb7a",
   "doc": {
    "_id": {
     "$oid": "3513030140eebe8c05af0c69"
@@ -6144,8 +6141,7 @@
    "at": "2026-03-04T05:06:07.891234+02:00",
    "created_at": "2026-01-02T03:04:05.678901+00:00",
    "detail": null,
-   "grant_id": null,
-   "key_id": null,
+   "key_id": "MCPAuditLogDocument.key_id tëxt ✓ \"quoted\" \\ line\nbreak",
    "ok": true,
    "tool": "MCPAuditLogDocument.tool tëxt ✓ \"quoted\" \\ line\nbreak",
    "updated_at": "2026-02-03T04:05:06.789012+00:00",

@@ -315,7 +315,16 @@ today; when one is added, it lists the user's grants.
 
 A token's caller is built like `acting_user()` builds an API key's
 (`backend/app/services/api_access.py:88`):
-`User(id=grant.user_id, auth_method="oauth", key_ceiling=permissions(granted scopes))`.
+`User(id=grant.user_id, auth_method="oauth", key_ceiling=token_ceiling(granted scopes))`.
+
+The **ceiling** (`api_access.token_ceiling`) is the permissions of the granted
+scopes (`SCOPE_PERMISSIONS`), plus what the tools of a scope need around it:
+`form.read` and `form.create` with `forms:write`, and `form.read` with
+`responses:read` and `deletion_requests:read`. Inside a tool, a token never acts
+with more of the person's rights than that, even when the person is an owner. A
+test runs the MCP server's own tool suites again with tokens in place of keys
+(`tests/app/mcp_oauth/test_tools_with_tokens.py`), so a tool that needs more
+shows up there.
 
 - **Scopes:** the four the MCP tools use, mapped to permissions through
   `SCOPE_PERMISSIONS`, plus `offline_access` (see
@@ -342,11 +351,17 @@ A token's caller is built like `acting_user()` builds an API key's
 - **Rate limits:** the existing `mcp` and `mcp-workspace` limits, with the grant
   id in place of the key id.
 - **Audit:** `MCPAuditLogDocument` (`backend/app/schemas/mcp_audit_log.py`)
-  gains an optional `grant_id`, and `key_id`, a required `str` today, becomes
-  optional; exactly one of the two is set. Readers of `key_id` (the dashboard's
-  audit view and its filters) handle a missing key, and the view shows the
-  client's name for grants. Consent, revocation and
-  refresh-reuse revocation go to the workspace audit log.
+  stays as it is, so API-key rows are stored exactly as before. A token call is
+  stored as `MCPOAuthAuditLogDocument`, a subclass that carries `grant_id` and
+  leaves `key_id` out of the stored doc; the repository reads each row back as
+  the class its doc matches. Readers of `key_id` (the dashboard's audit view and
+  its filters) handle a missing key, and the view shows the client's name for
+  grants (PR 3). Consent, revocation and refresh-reuse revocation go to the
+  workspace audit log (PR 3).
+- **Turning on MFA or SSO** revokes the workspace's grants before the change is
+  stored. Tokens skip the per-call MFA and SSO checks, so if revoking fails the
+  change is refused, rather than leaving a token that the new rule should have
+  ended.
 
 ## MCP server changes
 

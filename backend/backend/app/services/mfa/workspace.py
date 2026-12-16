@@ -198,6 +198,11 @@ class WorkspaceTotpService:
                 "session, before requiring one.",
             )
         if bool(workspace.require_totp) != required:
+            if required and self._oauth is not None:
+                # before the rule is stored: tokens are not asked for a second
+                # factor per call, so the rule must not be on while connections
+                # granted without it live. A failure here refuses the change.
+                await self._oauth.revoke_workspaces([workspace.id], REVOKED_MFA_REQUIRED)
             await self._workspaces.set_fields(
                 workspace,
                 {"require_totp": required, "updated_at": dt.datetime.now(dt.timezone.utc)},
@@ -205,8 +210,6 @@ class WorkspaceTotpService:
             await self._record(
                 TOTP_POLICY_CHANGED, workspace.id, user.id, user.sid, required=required
             )
-            if required and self._oauth is not None:
-                await self._oauth.revoke_workspaces([workspace.id], REVOKED_MFA_REQUIRED)
             log.info(
                 "second-factor policy of workspace %s set to %s by %s",
                 workspace.id,

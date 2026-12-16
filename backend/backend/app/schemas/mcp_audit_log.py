@@ -2,6 +2,7 @@ import datetime as dt
 from typing import Optional
 
 from common.records import Record, RecordId
+from pydantic import Field
 
 
 class MCPAuditLogDocument(Record):
@@ -10,10 +11,7 @@ class MCPAuditLogDocument(Record):
     is visible, not implied."""
 
     workspace_id: RecordId
-    # exactly one of key_id (a workspace API key) and grant_id (an OAuth
-    # connection, services/mcp_oauth) is set
-    key_id: Optional[str] = None
-    grant_id: Optional[str] = None
+    key_id: str
     tool: str
     ok: bool
     detail: Optional[str] = None
@@ -24,3 +22,13 @@ class MCPAuditLogDocument(Record):
         bson_encoders = {
             dt.datetime: lambda o: dt.datetime.isoformat(o),
         }
+
+
+class MCPOAuthAuditLogDocument(MCPAuditLogDocument):
+    """An MCP tool call made with an OAuth access token (services/mcp_oauth):
+    stored in the same table, with the connection's ``grant_id`` and no
+    ``key_id``. A subclass, so that API-key entries keep their stored shape
+    byte for byte (no ``grant_id: null`` added to them)."""
+
+    key_id: Optional[str] = Field(default=None, exclude=True)
+    grant_id: str

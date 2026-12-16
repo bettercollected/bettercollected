@@ -105,9 +105,20 @@ def upgrade() -> None:
                 unique=False,
                 schema=SCHEMA,
             )
+    # one unrevoked grant per person, workspace and client (two consents at
+    # once cannot make two)
+    op.create_index(
+        "uq_oauth_grants_live",
+        "oauth_grants",
+        ["user_id", "workspace_id", "client_id"],
+        unique=True,
+        schema=SCHEMA,
+        postgresql_where=sa.text("revoked_at IS NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("uq_oauth_grants_live", table_name="oauth_grants", schema=SCHEMA)
     for table, (_texts, _stamps, _uniques, indexes) in reversed(TABLES.items()):
         for columns in indexes:
             op.drop_index(
