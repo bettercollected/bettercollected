@@ -167,28 +167,30 @@ mcp = _BetterCollectedMCP(
 logging.getLogger("mcp.server.mcpserver.server").setLevel(logging.WARNING)
 
 
-def _tool(
+def _hints(
     title: str,
     *,
     read_only: bool,
     destructive: bool,
     idempotent: Optional[bool] = None,
     open_world: bool = False,
-):
-    """``mcp.tool()`` with a title and the behaviour hints as explicit booleans
-    (OpenAI's app review requires ``readOnlyHint``, ``destructiveHint`` and
-    ``openWorldHint`` on every tool). ``open_world`` only for what reaches
-    beyond the private workspace: publishing makes a form public."""
-    return mcp.tool(
-        title=title,
-        annotations=ToolAnnotations(
+) -> Dict[str, Any]:
+    """The arguments of ``mcp.tool()``: a title and the behaviour hints as
+    explicit booleans (OpenAI's app review requires ``readOnlyHint``,
+    ``destructiveHint`` and ``openWorldHint`` on every tool). ``open_world``
+    only for what reaches beyond the private workspace: publishing makes a form
+    public. Each tool keeps ``@mcp.tool(...)`` itself, which the call-site
+    checks (tests/app/services/test_*_call_sites.py) look for."""
+    return {
+        "title": title,
+        "annotations": ToolAnnotations(
             title=title,
             read_only_hint=read_only,
             destructive_hint=destructive,
             idempotent_hint=idempotent,
             open_world_hint=open_world,
         ),
-    )
+    }
 
 
 async def _key(
@@ -273,7 +275,7 @@ async def _require_form(key: WorkspaceAPIKeyDocument, scope: str, form_id: str) 
         raise ValueError(_error_text(e)) from e
 
 
-@_tool("List forms", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(**_hints("List forms", read_only=True, destructive=False, idempotent=True))
 async def list_forms() -> str:
     """List the workspace's forms: id, title, share slug and publish state."""
     key = await _key("forms:read")
@@ -296,7 +298,7 @@ async def list_forms() -> str:
     return json.dumps(items)
 
 
-@_tool("Get a form", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(**_hints("Get a form", read_only=True, destructive=False, idempotent=True))
 async def get_form(form_id: str) -> str:
     """Get a form's full structure (pages, fields, settings) as JSON."""
     key = await _key("forms:read")
@@ -310,7 +312,11 @@ async def get_form(form_id: str) -> str:
     )
 
 
-@_tool("Create a blank form", read_only=False, destructive=False, idempotent=False)
+@mcp.tool(
+    **_hints(
+        "Create a blank form", read_only=False, destructive=False, idempotent=False
+    )
+)
 async def create_form(title: str, description: str = "") -> str:
     """Create a blank draft form (one empty page) — for building precisely
     with update_form ops. Use create_form_with_ai when you want the platform
@@ -360,7 +366,11 @@ async def create_form(title: str, description: str = "") -> str:
     return json.dumps({"formId": form.form_id, "title": form.title, "published": False})
 
 
-@_tool("Create a form with AI", read_only=False, destructive=False, idempotent=False)
+@mcp.tool(
+    **_hints(
+        "Create a form with AI", read_only=False, destructive=False, idempotent=False
+    )
+)
 async def create_form_with_ai(prompt: str) -> str:
     """Create a new draft form from a natural-language prompt. Generation is
     grounded in the workspace's AI profile (guidelines + compliance)."""
@@ -401,7 +411,7 @@ def _http_message(error: HTTPException, fallback: str) -> str:
     return str(content or fallback)
 
 
-@_tool("Outline a form with AI", read_only=True, destructive=False)
+@mcp.tool(**_hints("Outline a form with AI", read_only=True, destructive=False))
 async def create_form_outline(prompt: str, document_text: str = "") -> str:
     """Step 1 of two-step AI form creation: the platform's outline of a form
     for a prompt (and optionally the text of a document to base it on):
@@ -442,8 +452,13 @@ async def create_form_outline(prompt: str, document_text: str = "") -> str:
     return json.dumps({"outline": outline.dump()})
 
 
-@_tool(
-    "Build a form from an outline", read_only=False, destructive=False, idempotent=False
+@mcp.tool(
+    **_hints(
+        "Build a form from an outline",
+        read_only=False,
+        destructive=False,
+        idempotent=False,
+    )
 )
 async def build_form_from_outline(
     outline: Dict[str, Any], fill_gaps: bool = True
@@ -480,7 +495,7 @@ async def build_form_from_outline(
     )
 
 
-@_tool("Edit a form", read_only=False, destructive=True, idempotent=False)
+@mcp.tool(**_hints("Edit a form", read_only=False, destructive=True, idempotent=False))
 async def update_form(
     form_id: str, ops: List[Dict[str, Any]], atomic: bool = False
 ) -> str:
@@ -615,7 +630,9 @@ async def update_form(
     )
 
 
-@_tool("Get a form spec", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("Get a form spec", read_only=True, destructive=False, idempotent=True)
+)
 async def get_form_spec(form_id: str) -> str:
     """Get a form as a form spec v1 document (docs/spec/README.md): what
     its creator controls, without server-owned data. Page-based forms
@@ -633,7 +650,9 @@ async def get_form_spec(form_id: str) -> str:
     return json.dumps(document)
 
 
-@_tool("Validate a form spec", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("Validate a form spec", read_only=True, destructive=False, idempotent=True)
+)
 async def validate_form(spec: Dict[str, Any]) -> str:
     """Check a form spec v1 document without storing anything. Returns
     {"valid","errors":[{"path","message"}],"warnings","compliance"}; paths
@@ -649,7 +668,9 @@ async def validate_form(spec: Dict[str, Any]) -> str:
     return json.dumps(result)
 
 
-@_tool("Preview form edits", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("Preview form edits", read_only=True, destructive=False, idempotent=True)
+)
 async def dry_run_ops(
     form_id: str, ops: List[Dict[str, Any]], atomic: bool = False
 ) -> str:
@@ -737,12 +758,14 @@ def _publish_refusal_text(error: HTTPException) -> Optional[str]:
     return "\n".join(["This form can't be published yet:", *lines])
 
 
-@_tool(
-    "Publish a form",
-    read_only=False,
-    destructive=True,
-    idempotent=True,
-    open_world=True,
+@mcp.tool(
+    **_hints(
+        "Publish a form",
+        read_only=False,
+        destructive=True,
+        idempotent=True,
+        open_world=True,
+    )
 )
 async def publish_form(form_id: str) -> str:
     """Publish a form so it can accept responses. Returns the share slug."""
@@ -770,7 +793,9 @@ async def publish_form(form_id: str) -> str:
     return json.dumps({"formId": form_id, "published": True, "slug": slug})
 
 
-@_tool("List responses", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("List responses", read_only=True, destructive=False, idempotent=True)
+)
 async def list_responses(form_id: str, limit: int = 20) -> str:
     """List a form's responses (most recent first): response id, submission
     time, answer count and any deletion request's status. Use get_response
@@ -788,7 +813,9 @@ async def list_responses(form_id: str, limit: int = 20) -> str:
     return json.dumps(items)
 
 
-@_tool("Get a response", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("Get a response", read_only=True, destructive=False, idempotent=True)
+)
 async def get_response(response_id: str) -> str:
     """Get one response's full answers."""
     key = await _key("responses:read")
@@ -811,7 +838,11 @@ async def get_response(response_id: str) -> str:
     return json.dumps(detail)
 
 
-@_tool("List deletion requests", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints(
+        "List deletion requests", read_only=True, destructive=False, idempotent=True
+    )
+)
 async def list_deletion_requests() -> str:
     """List pending response-deletion requests across the workspace — the
     privacy queue an operator (or agent) should act on."""
@@ -836,7 +867,9 @@ async def list_deletion_requests() -> str:
     return json.dumps(items)
 
 
-@_tool("Get the AI profile", read_only=True, destructive=False, idempotent=True)
+@mcp.tool(
+    **_hints("Get the AI profile", read_only=True, destructive=False, idempotent=True)
+)
 async def get_ai_profile() -> str:
     """The workspace's AI profile: about, form guidelines and compliance
     requirements. Respect these when creating or editing forms."""
