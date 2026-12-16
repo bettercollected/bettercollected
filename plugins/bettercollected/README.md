@@ -9,6 +9,14 @@ workspace's AI profile, outlining a form for your review, previewing edits
 before applying them, setting a clear purpose for the data collected, and
 handling responses as personal data.
 
+## Install
+
+In Claude Code:
+
+```
+/plugin install bettercollected --marketplace bettercollected/bettercollected
+```
+
 ## Sign in
 
 You sign in with your bettercollected account; there is no key to copy. The
