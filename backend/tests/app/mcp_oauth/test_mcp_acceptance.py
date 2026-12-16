@@ -24,6 +24,7 @@ from tests.app.controllers.test_mcp_server import (
     MCP_URL,
     _call_tool,
     _make_key,
+    _parse_rpc,
     _tool_text,
 )
 from tests.app.mcp_oauth.helpers import (
@@ -98,6 +99,112 @@ async def test_a_token_lacking_the_scope_is_refused_by_the_tool(
     )
     assert refused.get("isError") is True
     assert "responses:read" in refused["content"][0]["text"]
+
+
+METADATA = "https://bc.example.test/api/v1/.well-known/oauth-protected-resource"
+
+
+async def _call_at(client: AsyncClient, path: str, token: str, name: str, args):
+    response = await client.post(
+        path,
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}"},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        },
+    )
+    assert response.status_code == 200, response.text
+    return _parse_rpc(response)["result"]
+
+
+async def test_a_missing_scope_carries_the_sign_in_challenge(
+    client: AsyncClient, workspace, workspace_form, oauth_on
+):
+    """The scope a call needs is known only once the tool runs, so the
+    challenge travels in the tool result (``_meta["mcp/www_authenticate"]``),
+    asking for the granted scopes plus the missing one; the text is the
+    refusal every caller gets."""
+    _grant, pair = await _connect(workspace, scopes=["forms:read"])
+    args = {"form_id": workspace_form.form_id}
+    refused = await _call_at(
+        client, MCP_URL + "/", pair.access_token, "list_responses", args
+    )
+    assert refused == {
+        "content": [
+            {
+                "type": "text",
+                "text": "Error executing tool list_responses: "
+                "This API key lacks the 'responses:read' scope.",
+            }
+        ],
+        "isError": True,
+        "_meta": {
+            "mcp/www_authenticate": [
+                f'Bearer resource_metadata="{METADATA}", '
+                'scope="forms:read responses:read offline_access", '
+                'error="insufficient_scope", '
+                'error_description="This connection lacks the responses:read '
+                'scope. Sign in again to grant it."'
+            ]
+        },
+    }
+
+    # called at .../mcp: the metadata naming that URL, as the 401's
+    bare = await _call_at(client, MCP_URL, pair.access_token, "list_responses", args)
+    (challenge,) = bare["_meta"]["mcp/www_authenticate"]
+    assert challenge.startswith(f'Bearer resource_metadata="{METADATA}?form=bare", ')
+
+
+async def test_a_tool_that_creates_asks_for_forms_write(
+    client: AsyncClient, workspace, oauth_on
+):
+    _grant, pair = await _connect(
+        workspace, scopes=["forms:read", "responses:read", "offline_access"]
+    )
+    refused = await _call_tool(
+        client, pair.access_token, "create_form", {"title": "New"}
+    )
+    (challenge,) = refused["_meta"]["mcp/www_authenticate"]
+    assert 'scope="forms:read forms:write responses:read offline_access"' in challenge
+    assert 'error="insufficient_scope"' in challenge
+
+
+async def test_an_api_key_without_the_scope_gets_no_challenge(
+    client: AsyncClient, workspace, workspace_form, oauth_on
+):
+    token = await _make_key(workspace.id, ["forms:read"])
+    refused = await _call_tool(
+        client, token, "list_responses", {"form_id": workspace_form.form_id}
+    )
+    assert refused == {
+        "content": [
+            {
+                "type": "text",
+                "text": "Error executing tool list_responses: "
+                "This API key lacks the 'responses:read' scope.",
+            }
+        ],
+        "isError": True,
+    }
+
+
+async def test_a_refusal_on_the_persons_rights_gets_no_challenge(
+    client: AsyncClient, workspace, workspace_form, oauth_on
+):
+    """Signing in again cannot give a person rights they lack in the
+    workspace, so that refusal carries no challenge."""
+    person = await _member(workspace, WorkspaceRoles.VIEWER)
+    _grant, pair = await _connect(
+        workspace, user=person, scopes=["forms:read", "forms:write"]
+    )
+    refused = await _call_tool(
+        client, pair.access_token, "create_form", {"title": "New"}
+    )
+    assert refused.get("isError") is True
+    assert "_meta" not in refused
+    assert "Forbidden" in refused["content"][0]["text"]
 
 
 @pytest.mark.parametrize("demoted_to", ["VIEWER", "REVIEWER"])

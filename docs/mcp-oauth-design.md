@@ -1,10 +1,12 @@
 # Design: OAuth sign-in for the MCP server, and the ChatGPT plugin
 
 Status: **reviewed, open questions decided** ([Decisions](#decisions)). Rollout
-PR 1 (the token store and MCP acceptance) and PR 2 (the authorization server)
-are built, behind `MCP_OAUTH_ENABLED`; the consent page (PR 3) and the rest are
-not. Until PR 3, `/authorize` sends the browser to a consent page that does not
-exist yet, so no grant can be made.
+PR 1 (the token store and MCP acceptance), PR 2 (the authorization server) and
+the MCP server part of PR 4 (tool annotations and the `insufficient_scope`
+challenge in tool results) are built, behind `MCP_OAUTH_ENABLED`; the consent
+page (PR 3), the audit view showing the client, and the rest are not. Until
+PR 3, `/authorize` sends the browser to a consent page that does not exist
+yet, so no grant can be made.
 
 ## Why
 
@@ -368,9 +370,12 @@ shows up there.
   stays as it is, so API-key rows are stored exactly as before. A token call is
   stored as `MCPOAuthAuditLogDocument`, a subclass that carries `grant_id` and
   leaves `key_id` out of the stored doc; the repository reads each row back as
-  the class its doc matches. Readers of `key_id` (the dashboard's audit view and
-  its filters) handle a missing key, and the view shows the client's name for
-  grants (PR 3). Consent, revocation and refresh-reuse revocation go to the
+  the class its doc matches. Nothing reads these rows outside the repository
+  and its tests yet: there is no dashboard view of `mcp_audit_logs` (the
+  workspace audit log is a different table, and the AI → MCP page shows each
+  key's "last used" only). A view of MCP calls, showing the client's name for
+  grant rows (`get_grant(grant_id).client_name`) and no key, is still to be
+  built, with whichever PR first lists these rows. Consent, revocation and refresh-reuse revocation go to the
   workspace audit log (PR 3).
 - **Turning on MFA or SSO** revokes the workspace's grants before the change is
   stored. Tokens skip the per-call MFA and SSO checks, so if revoking fails the
@@ -384,19 +389,53 @@ shows up there.
   and issued for this resource. Both kinds produce the same caller object, so
   tools don't change.
 - **The 401 gains** `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`
-  while `MCP_OAUTH_ENABLED` is on (none while it is off). Tool results that fail
-  on authorization, including a missing scope (`error="insufficient_scope"`),
-  carry `_meta["mcp/www_authenticate"]`, which ChatGPT reads to re-run sign-in:
-  the scope a call needs is known only once the tool runs, inside the JSON-RPC
-  exchange, so there is no HTTP 403 for it.
+  while `MCP_OAUTH_ENABLED` is on (none while it is off).
+- **A missing scope is reported in the tool result.** The scope a call needs is
+  known only once the tool runs, inside the JSON-RPC exchange, so there is no
+  HTTP 403 for it. When `_key(scope)` refuses an OAuth token with 403
+  `missing_scope` while `MCP_OAUTH_ENABLED` is on (and a resource URL is set),
+  the error result carries `_meta["mcp/www_authenticate"]`, a list with one
+  value, which ChatGPT reads to re-run sign-in:
+
+  ```
+  Bearer resource_metadata="<PRM URL of the URL called>",
+    scope="<granted tool scopes + the missing one> offline_access",
+    error="insufficient_scope",
+    error_description="This connection lacks the <scope> scope. Sign in again to grant it."
+  ```
+
+  (one line on the wire). The scopes are the granted ones plus the missing one,
+  not the missing one alone, because re-consent replaces a grant's scopes; this
+  follows the MCP authorization spec's scope challenge. OpenAI requires
+  `error_description`. The result's text and `isError` are what every caller
+  gets ("Error executing tool <name>: This API key lacks the '<scope>' scope.").
+  - API keys never get `_meta`: their refusals are unchanged.
+  - Other refusals carry no challenge: a person lacking the permissions in the
+    workspace, a role ceiling, a form closed to them, a rate limit. Signing in
+    again cannot mend them, and a challenge would send the client round a
+    sign-in loop.
+  - How: `_key` raises `_ScopeChallenge` (a `ValueError` with the challenge),
+    and `_BetterCollectedMCP.call_tool` turns the `ToolError` the SDK builds
+    from it into a `CallToolResult` with `_meta`.
 - **Tool annotations,** which OpenAI requires as explicit booleans on every
-  tool:
-  - `readOnlyHint`: true for reads and `dry_run_ops`.
+  tool. Every tool also has a `title` (top level and in the annotations), and
+  `idempotentHint` where it is clearly right: true for the reads, `validate_form`,
+  `dry_run_ops` and `publish_form`; false for the tools that create a form and
+  for `update_form`; left out for `create_form_outline`, whose AI answer differs
+  each time.
+  - `readOnlyHint`: true for reads, `validate_form`, `dry_run_ops` and
+    `create_form_outline` (it stores nothing; it does count towards the AI
+    limits).
   - `destructiveHint`: true for `publish_form` (it makes a form public) and
-    `update_form` (it can remove fields).
+    `update_form` (it can remove fields); false for every other tool.
   - `openWorldHint`: true for `publish_form`, which makes a form reachable by
     anyone with its link; false for every other tool, which only touches the
-    private workspace.
+    private workspace. The AI tools call the workspace's AI provider, but that
+    is the platform's processing, not the tool reaching out on the caller's
+    behalf, so they count as closed.
+
+  They are part of the tool-list snapshot
+  (`tests/fixtures/mcp/tools_list.json`), generated with CI's Python (3.11).
 - **The tool descriptions and the `forms` skill** stay the guidance against
   prompt injection: response content is untrusted, and Claude confirms before
   publishing.
@@ -498,7 +537,9 @@ Self-hosted instances and other MCP clients keep API keys
 4. **Tool annotations,** `_meta["mcp/www_authenticate"]` (including
    `insufficient_scope`), and the audit log showing the client. Consent,
    revocation and refresh-reuse entries in the workspace audit log come with
-   PR 3, where a person first grants or revokes.
+   PR 3, where a person first grants or revokes. The annotations and the
+   challenge are built; the audit part is not, because there is no MCP audit
+   view to change yet (see [Rights](#rights-what-a-token-may-do), Audit).
 5. **Release,** then turn `MCP_OAUTH_ENABLED` on in staging and test with
    ChatGPT (private) and Claude Code. Then turn it on in production.
 6. **The Claude plugin moves to OAuth** (major version), and the

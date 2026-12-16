@@ -17,7 +17,7 @@ import logging
 import unicodedata
 from contextvars import ContextVar
 from importlib.metadata import version as package_version
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from common.ids import RecordId
 from common.models.standard_form import StandardForm
@@ -25,6 +25,7 @@ from common.models.user import User
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.exceptions import HTTPException
@@ -41,6 +42,7 @@ from backend.app.services.api_responses import (
 )
 from backend.app.public_api.auth import rate_limit_mcp
 from backend.app.services.api_access import (
+    MISSING_SCOPE_CODE,
     SCOPE_PERMISSIONS,
     acting_user,
     audit_key_call,
@@ -54,7 +56,7 @@ from backend.app.services.api_access import (
 from backend.app.services.ai.chat import persist_ops_to_form
 from backend.app.services.ai.ops import applied, parse_ops, too_many_ops
 from backend.app.services.ai.profile import AIProfileService
-from backend.app.services.mcp_oauth.key import OFFLINE_ACCESS
+from backend.app.services.mcp_oauth.key import OFFLINE_ACCESS, is_oauth_key
 from backend.app.services.mcp_oauth.service import (
     ACCESS_PREFIX,
     TOOL_SCOPES,
@@ -79,6 +81,32 @@ def _c():
 current_api_key: ContextVar[Optional[WorkspaceAPIKeyDocument]] = ContextVar(
     "current_api_key", default=None
 )
+# Whether the client called .../mcp (the slash added for it): a challenge in a
+# tool result names the protected resource metadata of that URL, as the 401's.
+_called_bare: ContextVar[bool] = ContextVar("mcp_called_bare", default=False)
+
+# The tool result ``_meta`` key ChatGPT reads to run sign-in again: a list of
+# ``WWW-Authenticate`` values (the MCP authorization spec's scope challenge,
+# carried inside the JSON-RPC exchange, where there is no HTTP 403).
+WWW_AUTHENTICATE_META = "mcp/www_authenticate"
+
+
+class _ScopeChallenge(ValueError):
+    """A refusal of an OAuth token whose grant lacks the scope a tool needs.
+    Its text is the refusal every caller gets; ``challenge`` (a
+    ``WWW-Authenticate`` value) goes into the tool result's ``_meta``."""
+
+    def __init__(self, message: str, challenge: str):
+        super().__init__(message)
+        self.challenge = challenge
+
+
+def _challenge_of(error: Optional[BaseException]) -> Optional[str]:
+    while error is not None:
+        if isinstance(error, _ScopeChallenge):
+            return error.challenge
+        error = error.__cause__
+    return None
 
 
 class _BetterCollectedMCP(MCPServer):
@@ -89,6 +117,10 @@ class _BetterCollectedMCP(MCPServer):
     with ``ValueError`` (pydantic's ValidationError included) or the product's
     ``HTTPException``; both still reach the client with their message, exactly
     as under mcp 1.x. Anything else is a crash, whose text stays on the server.
+
+    A refusal that carries a scope challenge (``_ScopeChallenge``, OAuth
+    tokens only) is the same error result with
+    ``_meta["mcp/www_authenticate"]`` added.
     """
 
     def add_tool(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
@@ -100,6 +132,21 @@ class _BetterCollectedMCP(MCPServer):
                 raise ToolError(str(e)) from e
 
         super().add_tool(run, *args, **kwargs)
+
+    async def call_tool(self, name: str, arguments: Dict[str, Any], context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as e:
+            challenge = _challenge_of(e)
+            if challenge is None:
+                raise
+            # the text the SDK would have sent ("Error executing tool <name>:
+            # <refusal>"), as an error result with the challenge beside it
+            return CallToolResult(
+                content=[TextContent(type="text", text=str(e))],
+                is_error=True,
+                meta={WWW_AUTHENTICATE_META: [challenge]},
+            )
 
 
 mcp = _BetterCollectedMCP(
@@ -117,6 +164,30 @@ mcp = _BetterCollectedMCP(
 # caller's input (form text from an op), and 1.x never logged it; crashes
 # are still logged, at ERROR.
 logging.getLogger("mcp.server.mcpserver.server").setLevel(logging.WARNING)
+
+
+def _tool(
+    title: str,
+    *,
+    read_only: bool,
+    destructive: bool,
+    idempotent: Optional[bool] = None,
+    open_world: bool = False,
+):
+    """``mcp.tool()`` with a title and the behaviour hints as explicit booleans
+    (OpenAI's app review requires ``readOnlyHint``, ``destructiveHint`` and
+    ``openWorldHint`` on every tool). ``open_world`` only for what reaches
+    beyond the private workspace: publishing makes a form public."""
+    return mcp.tool(
+        title=title,
+        annotations=ToolAnnotations(
+            title=title,
+            read_only_hint=read_only,
+            destructive_hint=destructive,
+            idempotent_hint=idempotent,
+            open_world_hint=open_world,
+        ),
+    )
 
 
 async def _key(
@@ -141,6 +212,11 @@ async def _key(
             await _audit(creates, False, _error_text(e))
         # Our HTTPException carries the message in `content`, which str() drops
         # — re-raise as ValueError so the MCP client sees why it was denied.
+        challenge = _scope_challenge(key, scope, e)
+        if challenge:
+            # an OAuth token without the scope: the same text, and the client
+            # is told which scope to sign in again for
+            raise _ScopeChallenge(_error_text(e), challenge) from e
         raise ValueError(_error_text(e)) from e
     return key
 
@@ -196,7 +272,7 @@ async def _require_form(key: WorkspaceAPIKeyDocument, scope: str, form_id: str) 
         raise ValueError(_error_text(e)) from e
 
 
-@mcp.tool()
+@_tool("List forms", read_only=True, destructive=False, idempotent=True)
 async def list_forms() -> str:
     """List the workspace's forms: id, title, share slug and publish state."""
     key = await _key("forms:read")
@@ -219,7 +295,7 @@ async def list_forms() -> str:
     return json.dumps(items)
 
 
-@mcp.tool()
+@_tool("Get a form", read_only=True, destructive=False, idempotent=True)
 async def get_form(form_id: str) -> str:
     """Get a form's full structure (pages, fields, settings) as JSON."""
     key = await _key("forms:read")
@@ -233,7 +309,7 @@ async def get_form(form_id: str) -> str:
     )
 
 
-@mcp.tool()
+@_tool("Create a blank form", read_only=False, destructive=False, idempotent=False)
 async def create_form(title: str, description: str = "") -> str:
     """Create a blank draft form (one empty page) — for building precisely
     with update_form ops. Use create_form_with_ai when you want the platform
@@ -283,7 +359,7 @@ async def create_form(title: str, description: str = "") -> str:
     return json.dumps({"formId": form.form_id, "title": form.title, "published": False})
 
 
-@mcp.tool()
+@_tool("Create a form with AI", read_only=False, destructive=False, idempotent=False)
 async def create_form_with_ai(prompt: str) -> str:
     """Create a new draft form from a natural-language prompt. Generation is
     grounded in the workspace's AI profile (guidelines + compliance)."""
@@ -324,7 +400,7 @@ def _http_message(error: HTTPException, fallback: str) -> str:
     return str(content or fallback)
 
 
-@mcp.tool()
+@_tool("Outline a form with AI", read_only=True, destructive=False)
 async def create_form_outline(prompt: str, document_text: str = "") -> str:
     """Step 1 of two-step AI form creation: the platform's outline of a form
     for a prompt (and optionally the text of a document to base it on):
@@ -365,7 +441,9 @@ async def create_form_outline(prompt: str, document_text: str = "") -> str:
     return json.dumps({"outline": outline.dump()})
 
 
-@mcp.tool()
+@_tool(
+    "Build a form from an outline", read_only=False, destructive=False, idempotent=False
+)
 async def build_form_from_outline(
     outline: Dict[str, Any], fill_gaps: bool = True
 ) -> str:
@@ -401,7 +479,7 @@ async def build_form_from_outline(
     )
 
 
-@mcp.tool()
+@_tool("Edit a form", read_only=False, destructive=True, idempotent=False)
 async def update_form(
     form_id: str, ops: List[Dict[str, Any]], atomic: bool = False
 ) -> str:
@@ -536,7 +614,7 @@ async def update_form(
     )
 
 
-@mcp.tool()
+@_tool("Get a form spec", read_only=True, destructive=False, idempotent=True)
 async def get_form_spec(form_id: str) -> str:
     """Get a form as a form spec v1 document (docs/spec/README.md): what
     its creator controls, without server-owned data. Page-based forms
@@ -554,7 +632,7 @@ async def get_form_spec(form_id: str) -> str:
     return json.dumps(document)
 
 
-@mcp.tool()
+@_tool("Validate a form spec", read_only=True, destructive=False, idempotent=True)
 async def validate_form(spec: Dict[str, Any]) -> str:
     """Check a form spec v1 document without storing anything. Returns
     {"valid","errors":[{"path","message"}],"warnings","compliance"}; paths
@@ -570,7 +648,7 @@ async def validate_form(spec: Dict[str, Any]) -> str:
     return json.dumps(result)
 
 
-@mcp.tool()
+@_tool("Preview form edits", read_only=True, destructive=False, idempotent=True)
 async def dry_run_ops(
     form_id: str, ops: List[Dict[str, Any]], atomic: bool = False
 ) -> str:
@@ -658,7 +736,13 @@ def _publish_refusal_text(error: HTTPException) -> Optional[str]:
     return "\n".join(["This form can't be published yet:", *lines])
 
 
-@mcp.tool()
+@_tool(
+    "Publish a form",
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+    open_world=True,
+)
 async def publish_form(form_id: str) -> str:
     """Publish a form so it can accept responses. Returns the share slug."""
     key = await _key("forms:write")
@@ -685,7 +769,7 @@ async def publish_form(form_id: str) -> str:
     return json.dumps({"formId": form_id, "published": True, "slug": slug})
 
 
-@mcp.tool()
+@_tool("List responses", read_only=True, destructive=False, idempotent=True)
 async def list_responses(form_id: str, limit: int = 20) -> str:
     """List a form's responses (most recent first): response id, submission
     time, answer count and any deletion request's status. Use get_response
@@ -703,7 +787,7 @@ async def list_responses(form_id: str, limit: int = 20) -> str:
     return json.dumps(items)
 
 
-@mcp.tool()
+@_tool("Get a response", read_only=True, destructive=False, idempotent=True)
 async def get_response(response_id: str) -> str:
     """Get one response's full answers."""
     key = await _key("responses:read")
@@ -726,7 +810,7 @@ async def get_response(response_id: str) -> str:
     return json.dumps(detail)
 
 
-@mcp.tool()
+@_tool("List deletion requests", read_only=True, destructive=False, idempotent=True)
 async def list_deletion_requests() -> str:
     """List pending response-deletion requests across the workspace — the
     privacy queue an operator (or agent) should act on."""
@@ -751,7 +835,7 @@ async def list_deletion_requests() -> str:
     return json.dumps(items)
 
 
-@mcp.tool()
+@_tool("Get the AI profile", read_only=True, destructive=False, idempotent=True)
 async def get_ai_profile() -> str:
     """The workspace's AI profile: about, form guidelines and compliance
     requirements. Respect these when creating or editing forms."""
@@ -771,6 +855,23 @@ def www_authenticate(token_given: bool, added_slash: bool) -> Optional[str]:
     """The 401's ``WWW-Authenticate`` while OAuth sign-in is on (RFC 9728 §5.1,
     the MCP authorization spec): where the protected resource metadata is, and
     the scopes to ask for. None while it is off, or without a resource URL."""
+    return _challenge(
+        added_slash,
+        TOOL_SCOPES + (OFFLINE_ACCESS,),
+        error="invalid_token" if token_given else None,
+    )
+
+
+def _challenge(
+    added_slash: bool,
+    scopes: Tuple[str, ...],
+    error: Optional[str] = None,
+    description: Optional[str] = None,
+) -> Optional[str]:
+    """A ``Bearer`` challenge (RFC 6750 §3) naming the protected resource
+    metadata of the URL called; None while OAuth sign-in is off or without a
+    resource URL. Every value is ours (scopes, codes, fixed text): nothing of
+    the request is quoted into it."""
     root = api_root() if oauth_enabled() else None
     if root is None:
         return None
@@ -778,13 +879,37 @@ def www_authenticate(token_given: bool, added_slash: bool) -> Optional[str]:
     if added_slash:
         # the client called .../mcp: the metadata naming that URL (§3.3)
         metadata += "?form=bare"
-    value = (
-        f'Bearer resource_metadata="{metadata}", '
-        f'scope="{" ".join(TOOL_SCOPES + (OFFLINE_ACCESS,))}"'
-    )
-    if token_given:
-        value += ', error="invalid_token"'
+    value = f'Bearer resource_metadata="{metadata}", scope="{" ".join(scopes)}"'
+    if error:
+        value += f', error="{error}"'
+    if description:
+        value += f', error_description="{description}"'
     return value
+
+
+def _scope_challenge(
+    key: WorkspaceAPIKeyDocument, scope: str, error: HTTPException
+) -> Optional[str]:
+    """The challenge of a tool refused to an OAuth token for a scope its grant
+    lacks (403 ``missing_scope``), while OAuth sign-in is on: ``error=
+    "insufficient_scope"`` with the scopes to ask for, the granted ones plus
+    the one the tool needs (re-consent replaces a grant's scopes, so asking
+    for the missing one alone would drop the others; the MCP authorization
+    spec's scope challenge). None for an API key, and for any other refusal:
+    one about the person's own rights is not mended by signing in again."""
+    content = error.content
+    if not is_oauth_key(key) or scope not in TOOL_SCOPES:
+        return None
+    if not isinstance(content, dict) or content.get("code") != MISSING_SCOPE_CODE:
+        return None
+    wanted = set(key.scopes) | {scope}
+    return _challenge(
+        bool(_called_bare.get()),
+        tuple(s for s in TOOL_SCOPES if s in wanted) + (OFFLINE_ACCESS,),
+        error="insufficient_scope",
+        description=f"This connection lacks the {scope} scope. Sign in again "
+        "to grant it.",
+    )
 
 
 async def _authenticate(token: str) -> Optional[WorkspaceAPIKeyDocument]:
@@ -837,9 +962,11 @@ class MCPAuthMiddleware:
             await send({"type": "http.response.body", "body": body})
             return
         ctx_token = current_api_key.set(key)
+        bare_token = _called_bare.set(bool(scope.get(ADDED_SLASH)))
         try:
             await self.app(scope, receive, send)
         finally:
+            _called_bare.reset(bare_token)
             current_api_key.reset(ctx_token)
 
 
