@@ -49,6 +49,15 @@ export interface AuditEntryDto {
     /** `app_theme_changed`: the app theme now and the one it replaced (`daybreak` or `pigment`; anything else is not shown). */
     appTheme?: string | null;
     previousAppTheme?: string | null;
+    /**
+     * AI app entries (`oauth_*`, `ai_apps_policy_changed`): the app's client id (a metadata URL, shown only by its host, or
+     * a registered id, never shown), the permissions granted (scope codes), and who may connect AI apps now and before
+     * (`admins`, `members`, `off`).
+     */
+    clientId?: string | null;
+    oauthScopes?: string[] | null;
+    aiApps?: string | null;
+    previousAiApps?: string | null;
     /** Integration entries: which parts of the configuration changed, by a fixed vocabulary (never their content). */
     changed?: string[] | null;
     /** `report_view_*`: the saved report view (its id) and its scope, `private` or `form`; never its name or definition. */

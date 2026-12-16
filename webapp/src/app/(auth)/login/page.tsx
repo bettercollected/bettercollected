@@ -3,6 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
 import environments from '@app/configs/environments';
+import { isConsentPath } from '@app/lib/mcp-oauth';
 import { getWorkspaceSelection } from '@app/lib/server/api';
 import { SELECT_WORKSPACE_PATH, postSignInDestination } from '@app/lib/workspace-selection';
 import { SERVER_PATH_ORIGIN, isSameSitePath } from '@app/utils/same-site-path';
@@ -37,6 +38,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
                 // The server says which workspaces this user may open and
                 // whether the page the sign-in started from is one of them.
                 const selection = await getWorkspaceSelection(target);
+                // an AI app's consent page (MCP OAuth sign-in) names no workspace: back there, unless the session
+                // can open no workspace at all (a respondent-scoped one), which the consent page would send here again
+                if (target && isConsentPath(target) && selection && selection.workspaces.length > 0) return redirect(target);
                 return redirect(selection ? postSignInDestination(selection) : SELECT_WORKSPACE_PATH);
             } else {
                 if (target) redirect(target);

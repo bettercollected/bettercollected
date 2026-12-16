@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import environments from '@app/configs/environments';
-import { frameAncestorsFor } from '@app/lib/frame-ancestors';
+import { NO_FRAMING, frameAncestorsFor } from '@app/lib/frame-ancestors';
+import { CONSENT_PATH } from '@app/lib/mcp-oauth';
 import { ASSERTION_HEADER, customDomainTarget } from '@app/lib/server/custom-domain-assertion';
 import { EmbedPolicy, PolicyQuery, fetchEmbedPolicy, frameAncestorsValue } from '@app/lib/server/embed-policy';
 
@@ -41,6 +42,9 @@ function deployBasePath(): string {
 }
 
 const DASHBOARD_PATH = /^\/[^/]+\/dashboard(\/|$)/;
+// The consent page of the MCP server's OAuth sign-in: no site may frame it, this one included (clickjacking an
+// "Approve" would connect an app to a workspace; docs/mcp-oauth-design.md, "Consent").
+const UNFRAMEABLE_PATH = new RegExp(`^${CONSENT_PATH}/?$`);
 // A published form's page: /<workspace>/forms/<form> (the client domain, also its /preview, which the
 // builder frames) and /forms/<form> on a custom domain.
 const FORM_DOMAIN_FORM_PATH = /^\/([^/]+)\/forms\/[^/]+(\/preview)?\/?$/;
@@ -92,13 +96,18 @@ function dashboardOrigin(): string {
  * (a custom-domain request whose assertion fails) is answered by the first branch with the strict default,
  * never by both. The matcher covers every route but `_next/` and files with a static-file extension (a
  * workspace handle may contain a dot), the 404 page included. A link to a dashboard page without a session
- * goes to sign-in.
+ * goes to sign-in. The OAuth consent page may not be framed at all (`frame-ancestors 'none'`).
  */
 export function proxy(request: NextRequest): NextResponse | Promise<NextResponse> {
     const { pathname } = request.nextUrl;
     const target = DASHBOARD_PATH.test(pathname) ? null : embedPolicyQuery(request);
     if (target) return answerForm(target.query);
     const response = (DASHBOARD_PATH.test(pathname) ? signInRedirect(request) : null) ?? NextResponse.next();
+    if (UNFRAMEABLE_PATH.test(pathname)) {
+        // and the old header for browsers that predate frame-ancestors
+        response.headers.set('X-Frame-Options', 'DENY');
+        return withFrameAncestors(response, NO_FRAMING);
+    }
     return withFrameAncestors(response, frameAncestorsFor(dashboardOrigin()));
 }
 

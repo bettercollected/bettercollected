@@ -10,6 +10,9 @@ import '@app/shared/hocs/i18n-provider';
 
 import APIKeysPage from './page';
 
+// the connected AI apps (OAuth sign-in) have their own tests: components/connected-apps
+vi.mock('@app/components/connected-apps/connected-apps', () => ({ default: () => null, useHasConnectedApps: () => false }));
+
 const permissions: { enabled: boolean } = { enabled: true };
 vi.mock('@app/lib/hooks/use-workspace-permissions', () => ({
     useWorkspacePermissions: () => ({ can: (p: string) => p === WorkspacePermission.SECURITY_MANAGE, submissionsApiEnabled: permissions.enabled })

@@ -59,6 +59,41 @@ describe('the sign-in page, signed in', () => {
             expect(await signIn('https://evil.example/')).toEqual({ redirect: '/workspace/select' });
             expect(api.asked.some((url) => url.includes('evil'))).toBe(false);
         });
+
+        const workspace = { id: 'w1', title: 'Acme', workspaceName: 'acme', isOwner: true, disabled: false, ssoRequired: false };
+
+        it("goes back to an AI app's consent page, which names no workspace", async () => {
+            host.value = 'admin.example.test';
+            vi.stubGlobal(
+                'fetch',
+                fakeApi([
+                    ['/auth/status', 200, { id: 'u1' }],
+                    ['/workspaces/mine/selection', 200, { workspaces: [workspace], isCreator: true, canCreateWorkspace: false, next: null, notice: null }]
+                ]).fetch
+            );
+            expect(await signIn('/oauth/authorize?request=req_1')).toEqual({ redirect: '/oauth/authorize?request=req_1' });
+        });
+
+        it('does not go back there for a session that can open no workspace (a respondent-scoped one), nor to a look-alike', async () => {
+            host.value = 'admin.example.test';
+            vi.stubGlobal(
+                'fetch',
+                fakeApi([
+                    ['/auth/status', 200, { id: 'u1' }],
+                    ['/workspaces/mine/selection', 200, { workspaces: [], isCreator: false, canCreateWorkspace: false, next: null, notice: null }]
+                ]).fetch
+            );
+            expect(await signIn('/oauth/authorize?request=req_1')).toEqual({ redirect: '/workspace/select' });
+            vi.stubGlobal(
+                'fetch',
+                fakeApi([
+                    ['/auth/status', 200, { id: 'u1' }],
+                    ['/workspaces/mine/selection', 200, { workspaces: [workspace], isCreator: true, canCreateWorkspace: false, next: null, notice: null }]
+                ]).fetch
+            );
+            expect(await signIn('/oauth/authorize?request=req_1&next=/x')).toEqual({ redirect: '/acme/dashboard/forms' });
+            expect(await signIn('/oauth/authorizex?request=req_1')).toEqual({ redirect: '/acme/dashboard/forms' });
+        });
     });
 
     it('shows the sign-in form to someone signed out', async () => {
