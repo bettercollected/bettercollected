@@ -14,7 +14,8 @@ handling responses as personal data.
 In Claude Code:
 
 ```
-/plugin install bettercollected --marketplace bettercollected/bettercollected
+/plugin marketplace add bettercollected/bettercollected
+/plugin install bettercollected@bettercollected
 ```
 
 ## Sign in
@@ -54,13 +55,14 @@ role in the workspace allows it:
 consent screen, since they show respondents' answers and contact details.
 Claude never does more than you may do at that moment: if your role changes or
 you leave the workspace, its next call is checked against your new rights.
-Every call is recorded in the workspace's API audit log.
+The workspace's audit log records when Claude is connected and when its access
+is revoked.
 
 ## Revoke access
 
-On the bettercollected dashboard, open **AI → MCP** and find **Connected
-apps**. You can revoke your own connections there; workspace admins see and
-can revoke every connection in the workspace. Revoking ends Claude's access at
+On the bettercollected dashboard, open **AI → MCP** and find **Connected AI
+apps**. Under **Your connections** you can revoke your own; workspace admins
+also see **Connections in this workspace** and can revoke any of them. Revoking ends Claude's access at
 once.
 
 ## Self-hosted instances
