@@ -230,10 +230,21 @@ def _cache_for(headers: list) -> dt.timedelta:
     return max(CIMD_CACHE_MIN, min(CIMD_CACHE_MAX, seconds))
 
 
+def _supports_public_auth(doc: dict) -> bool:
+    """Whether the client can authenticate as a public client (``none``):
+    its declared method, or one of the methods it lists as supported.
+    ChatGPT's document declares ``private_key_jwt`` but supports ``none`` too,
+    and picks a method both sides support (this server: ``none`` only)."""
+    if doc.get("token_endpoint_auth_method", "none") == "none":
+        return True
+    supported = doc.get("token_endpoint_auth_methods_supported")
+    return isinstance(supported, list) and "none" in supported
+
+
 def parse_cimd(client_id: str, body: bytes) -> Tuple[str, List[str]]:
     """``(client_name, redirect_uris)`` of a client metadata document, which
-    must name itself (``client_id`` equal to its URL), be a public client and
-    list its redirect URIs."""
+    must name itself (``client_id`` equal to its URL), be able to act as a
+    public client (``none``) and list its redirect URIs."""
     refused = OAuthError("invalid_client", "The client metadata is not usable.")
     try:
         doc = json.loads(body.decode("utf-8"))
@@ -241,9 +252,7 @@ def parse_cimd(client_id: str, body: bytes) -> Tuple[str, List[str]]:
         raise refused
     if not isinstance(doc, dict) or doc.get("client_id") != client_id:
         raise refused
-    if "client_secret" in doc or doc.get("token_endpoint_auth_method", "none") not in (
-        "none",
-    ):
+    if "client_secret" in doc or not _supports_public_auth(doc):
         raise refused
     uris = doc.get("redirect_uris")
     if not isinstance(uris, list) or not uris or len(uris) > MAX_REDIRECT_URIS:

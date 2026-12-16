@@ -173,6 +173,39 @@ def test_a_metadata_document_must_name_itself_and_be_public():
             parse_cimd(CLIENT, body)
 
 
+# ChatGPT's live document (https://chatgpt.com/oauth/client.json, Dec 2026):
+# it declares private_key_jwt but supports none as well
+CHATGPT_LIVE = (
+    b'{"client_id":"https://chatgpt.com/oauth/client.json",'
+    b'"client_uri":"https://chatgpt.com/",'
+    b'"redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],'
+    b'"client_name":"ChatGPT",'
+    b'"token_endpoint_auth_method":"private_key_jwt",'
+    b'"token_endpoint_auth_methods_supported":["none","private_key_jwt"],'
+    b'"grant_types":["authorization_code","refresh_token",'
+    b'"urn:ietf:params:oauth:grant-type:jwt-bearer"],'
+    b'"response_types":["code"],"token_endpoint_auth_signing_alg":"RS256",'
+    b'"jwks_uri":"https://chatgpt.com/oauth/jwks.json"}'
+)
+
+
+def test_a_client_that_also_supports_public_auth_is_accepted():
+    assert parse_cimd(CLIENT, CHATGPT_LIVE) == (
+        "ChatGPT",
+        ["https://chatgpt.com/connector_platform_oauth_redirect"],
+    )
+    only_jwt = CHATGPT_LIVE.replace(
+        b'["none","private_key_jwt"]', b'["private_key_jwt"]'
+    )
+    with pytest.raises(OAuthError):
+        parse_cimd(CLIENT, only_jwt)
+    no_list = CHATGPT_LIVE.replace(
+        b',"token_endpoint_auth_methods_supported":["none","private_key_jwt"]', b""
+    )
+    with pytest.raises(OAuthError):
+        parse_cimd(CLIENT, no_list)
+
+
 def test_the_cache_follows_max_age_within_its_bounds():
     assert _cache_for([]) == CIMD_CACHE_DEFAULT
     assert _cache_for([(b"Cache-Control", b"public, max-age=600")]) == dt.timedelta(
