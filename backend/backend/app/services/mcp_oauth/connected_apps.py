@@ -143,6 +143,7 @@ class McpOAuthConnectedApps:
             grant_id=str(grant.id),
             client_id=grant.client_id,
             reason=reason,
+            target_user_id=grant.user_id,
         )
 
     # -- the workspace rule --------------------------------------------------------
@@ -185,6 +186,38 @@ class McpOAuthConnectedApps:
         # and after: a consent in flight meanwhile (it checks again as well)
         await self.enforce(workspace, value)
         return {"ai_apps": value}
+
+    async def admit(self, key) -> bool:
+        """Whether the workspace's ``ai_apps`` rule still allows the connection
+        behind an OAuth access token (``OAuthGrantKey``), checked on every MCP
+        call. A connection the rule no longer allows is revoked here: ``off``
+        ends all of them, ``admins`` those of a person who is no longer an
+        admin. That covers every way a person stops being one (the members
+        page, SCIM, the SSO default role, a custom role edited), which the
+        sweeps in ``enforce`` only see when the rule itself changes."""
+        workspace = await self._workspaces.find_by_id(key.workspace_id)
+        if workspace is None:
+            # a missing workspace has no rights to give: the per-call check refuses
+            return True
+        rule = ai_apps_rule(workspace)
+        if rule == AI_APPS_OFF:
+            reason = REVOKED_APPS_OFF
+        elif rule == AI_APPS_ADMINS and not await self._authorization.has_permission(
+            User(id=key.created_by, sub=f"oauth-grant:{key.grant_id}"),
+            Permission.SECURITY_MANAGE,
+            workspace.id,
+            for_job=True,
+        ):
+            reason = REVOKED_APPS_RESTRICTED
+        else:
+            return True
+        grant = await self._repo.get_grant(str(key.grant_id))
+        if grant is not None:
+            # imported here: api_key_lifecycle imports services that import this one
+            from backend.app.services.api_key_lifecycle import SystemActor
+
+            await self._revoke(grant, reason, SystemActor("system"))
+        return False
 
     async def enforce(self, workspace, value: str) -> List[str]:
         """Revoke the connections ``value`` does not allow. Returns their ids."""
