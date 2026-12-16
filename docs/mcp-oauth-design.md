@@ -1,10 +1,10 @@
 # Design: OAuth sign-in for the MCP server, and the ChatGPT plugin
 
 Status: **reviewed, open questions decided** ([Decisions](#decisions)). Rollout
-PR 1 (the token store and MCP acceptance) and PR 2 (the authorization server)
-are built, behind `MCP_OAUTH_ENABLED`; the consent page (PR 3) and the rest are
-not. Until PR 3, `/authorize` sends the browser to a consent page that does not
-exist yet, so no grant can be made.
+PR 1 (the token store and MCP acceptance), PR 2 (the authorization server) and
+PR 3 (consent, "Connected apps" and the "Who may connect AI apps" setting) are
+built, behind `MCP_OAUTH_ENABLED`. Where the build departs from the review,
+the text below says so and why.
 
 ## Why
 
@@ -126,7 +126,11 @@ So:
 | Protected resource metadata (RFC 9728) | GET | `resource`, `authorization_servers: [issuer]`, `scopes_supported`, `bearer_methods_supported: ["header"]` |
 | Authorization server metadata (RFC 8414) | GET | issuer, endpoints, `response_types_supported: ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `scopes_supported` (with `offline_access`), `revocation_endpoint` |
 | `/api/v1/oauth/authorize` | GET | Validates the client, `redirect_uri`, `response_type=code`, PKCE S256, `resource`, scopes and `state`, then sends the browser to the consent page |
-| `/api/v1/oauth/authorize/decision` | POST | Called by the consent page (session cookie plus a CSRF token bound to the request): approve with a workspace and scopes, or deny. Returns the redirect to `redirect_uri` with `code`, `state` and `iss` |
+| `/api/v1/oauth/requests/{id}` | GET | For the consent page (session): the client, its redirect host and badge, the workspaces with the scopes each would offer, an existing grant to continue, and a fresh CSRF token. The first load binds the request to the session |
+| `/api/v1/oauth/authorize/decision` | POST | Called by the consent page (session cookie plus a CSRF token bound to the request): approve with a workspace and scopes, or deny. Returns the redirect to `redirect_uri` with `code`, `state` and `iss` (or `error=access_denied`) |
+| `/api/v1/oauth/grants[/{id}]` | GET, DELETE | The person's own connected apps, across workspaces, and revoking one |
+| `/api/v1/workspaces/{id}/oauth/grants[/{grant_id}]` | GET, DELETE | Every connected app in a workspace, and revoking any of them (`security.manage`) |
+| `/api/v1/workspaces/{id}/security/ai-apps` | GET, PUT | Who may connect AI apps: `admins`, `members` or `off` (reading and changing: `security.manage`) |
 | `/api/v1/oauth/token` | POST (form-encoded) | `authorization_code` (with `code_verifier`, `redirect_uri`, `resource`) and `refresh_token` (rotating) |
 | `/api/v1/oauth/register` | POST (JSON) | DCR (RFC 7591) for public clients: `token_endpoint_auth_method: none`, `grant_types` ⊆ code + refresh, `redirect_uris` checked against the [redirect policy](#redirect-uris) |
 | `/api/v1/oauth/revoke` | POST | RFC 7009, for refresh or access tokens |
@@ -220,10 +224,23 @@ and `frame-ancestors 'none'` against clickjacking.
    every rule below; the page's checkboxes are only a convenience.
 
 **Who may connect apps (decision 1):** by default, workspace admins only
-(`SECURITY_MANAGE`), as for API keys. A workspace security setting, "Members
-may connect AI apps", opens it to every member, within their own rights and the
-scope rules below; it can also turn connecting off entirely. Turning the
-setting back to admins only revokes the grants of members who are not admins.
+(`SECURITY_MANAGE`), as for API keys. A workspace security setting, "Who may
+connect AI apps" (`ai_apps` on the workspace: `admins`, the default when unset;
+`members`; or `off`), opens it to every member, within their own rights and the
+scope rules below, or turns connecting off entirely. Turning the setting back
+to admins only revokes the grants of members who are not admins; turning it
+off revokes every grant in the workspace. Like turning on SSO or MFA, the
+change revokes before the setting is stored, and refuses the change if that
+fails, then revokes again after it is stored, so a consent that ran in between
+cannot keep a grant the new rule ends. The change is in the workspace audit
+log (`ai_apps_policy_changed`).
+
+**The decision re-checks after granting.** Between the page and the decision,
+or during it, an admin may switch on SSO, MFA or a stricter `ai_apps`. The
+decision checks the person's eligibility again once the grant is stored and,
+if they no longer qualify, revokes it and answers 409
+`workspace_rule_changed`. With the second revocation above, no ordering of
+the two leaves a live grant the new rule should have ended.
 
 ### Which scopes a user may grant
 
@@ -253,15 +270,22 @@ a key's role:
 
 ### When the consent screen is shown again
 
-An existing live grant for the same user, client and workspace is reused, and
-the consent screen skipped, only when all of these hold:
+**Built differently from the review: the screen is never skipped.** The review
+allowed a silent reuse of an existing grant for a CIMD client on an allowed
+host. But the authorization request can be started by someone else: a link to
+`/authorize` with the attacker's own ChatGPT session behind it, opened by a
+signed-in victim, would connect the attacker's client to the victim's
+workspace without the victim seeing anything (account-linking CSRF). So:
 
-- the client is a CIMD client whose host is in `MCP_OAUTH_REDIRECT_HOSTS`;
-- the request asks for no scope beyond the grant's;
-- the scope rules still allow every scope of the grant.
+- when a live grant for the same user, client and workspace exists, the
+  request asks for no scope beyond it, and the scope rules still allow every
+  scope of the grant, the page shows a short "continue as before" screen (the
+  app, the workspace, the scopes) with one Continue button and a way to change
+  the choice;
+- otherwise the full screen is shown.
 
-DCR clients, loopback redirects and any request that widens scopes always see
-the screen. Re-consenting updates the existing grant rather than adding one.
+Either way the decision goes through the same endpoint and checks. Re-consenting
+updates the existing grant rather than adding one.
 
 ## Tokens
 
@@ -370,12 +394,17 @@ shows up there.
   leaves `key_id` out of the stored doc; the repository reads each row back as
   the class its doc matches. Readers of `key_id` (the dashboard's audit view and
   its filters) handle a missing key, and the view shows the client's name for
-  grants (PR 3). Consent, revocation and refresh-reuse revocation go to the
-  workspace audit log (PR 3).
+  grants (a follow-up: there is no MCP audit view in the dashboard yet).
+  Consent (`oauth_app_connected`), revocation by a person or a rule
+  (`oauth_app_revoked`), code and refresh-token reuse (`oauth_token_reuse`) and
+  the `ai_apps` setting (`ai_apps_policy_changed`) go to the workspace audit
+  log, in the API keys area. A consent is refused if its audit entry cannot be
+  written; revocations are recorded best effort.
 - **Turning on MFA or SSO** revokes the workspace's grants before the change is
   stored. Tokens skip the per-call MFA and SSO checks, so if revoking fails the
   change is refused, rather than leaving a token that the new rule should have
-  ended.
+  ended. It revokes again after the change is stored, for a consent that
+  finished in between.
 
 ## MCP server changes
 
@@ -520,3 +549,6 @@ The review settled the open questions:
 4. **Redirect hosts:** an exact allow-list, `chatgpt.com` and `claude.ai` by
    default, plus loopback. No wildcard.
 5. **Placement:** the backend.
+6. **Re-consent (decided in the build):** never silent; an existing grant gets
+   a "continue as before" screen
+   ([When the consent screen is shown again](#when-the-consent-screen-is-shown-again)).
