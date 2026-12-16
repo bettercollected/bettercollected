@@ -1,1 +1,0 @@
-- The webapp serves OpenAI's domain verification of the ChatGPT app at `/.well-known/openai-apps-challenge`: the `OPENAI_APPS_CHALLENGE` setting as plain text, or 404 while it is unset (self-hosted instances).

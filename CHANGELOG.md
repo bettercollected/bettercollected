@@ -13,6 +13,89 @@ See [RELEASING.md](RELEASING.md) for how releases are cut.
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-16
+
+5.4.0 adds OAuth sign-in to the MCP server, off by default. With it on, an AI app such as ChatGPT or Claude connects by sending you to bettercollected to sign in and approve it, instead of you pasting a workspace API key. You choose one workspace and what the app may do, and you can revoke it at any time. This is what the upcoming ChatGPT app and the next major version of the Claude plugin use. API keys work exactly as before. The release also includes dependency updates and a CI change.
+
+**Upgrading from 5.3.1:** nothing to configure. The changes that need your attention:
+
+- **Image tag.** Set `BC_IMAGE_TAG` to `v5.4.0` (the default in `docker-compose.deployment.yml` is now `v5.4.0`). A stack that sets its image tags itself moves every first-party service to `v5.4.0` together.
+- **One database migration, add-only.** App `0042` creates five empty tables for OAuth sign-in. It runs on start (`deploy.sh`, or `DB_AUTO_MIGRATE`). No existing table changes.
+- **OAuth sign-in stays off** unless you set `MCP_OAUTH_ENABLED=true` on the backend. To use it, also set `MCP_OAUTH_RESOURCE_URL` to the MCP server's public address with the trailing slash (`https://<host>/api/v1/mcp/`); without it every token is refused. Both are environment only (see [docs/settings-inventory.md](docs/settings-inventory.md) and [docs/mcp-oauth-design.md](docs/mcp-oauth-design.md)). While it is off, the OAuth endpoints answer 404 and the MCP server accepts API keys only, as in 5.3.1.
+- **New optional webapp setting** `OPENAI_APPS_CHALLENGE`, only for the hosted service's ChatGPT app. Self-hosted instances leave it unset.
+- **Rolling back to 5.3.1:** set the image tag back and keep the schema. 5.3.1 starts on a database at `0042` (it logs that the database is ahead), so don't run the downgrade. If OAuth sign-in was on, every connection stops working (5.3.1 accepts API keys only), and 5.3.1's audit log doesn't show the entries of the four new kinds, which are kept.
+
+### Added
+
+- **OAuth sign-in for the MCP server**, behind `MCP_OAUTH_ENABLED` (off by
+  default, environment only). An AI app sends you to bettercollected to sign in
+  and approve it, then calls the MCP server with an access token instead of a
+  workspace API key:
+  - **Consent page** (`/oauth/authorize`): it names the app and where it will
+    send you back. You choose the workspace and the scopes (`forms:read`,
+    `forms:write`, `responses:read`, `deletion_requests:read`). Only scopes your
+    own role allows are offered, and reading responses or deletion requests
+    needs an extra acknowledgement. The workspace's single sign-on and
+    two-step verification rules apply to the session that approves. The screen
+    is never skipped: an app you connected before gets a short "continue as
+    before" screen.
+  - **A token acts as you**, in that one workspace, limited to the granted
+    scopes. Your rights are checked again on every call. It is audited under
+    its connection and rate-limited like a key. Access tokens last an hour, and
+    refresh tokens rotate and end after 90 days at most.
+  - **"Connected AI apps"** on the AI → MCP page: everyone sees and revokes
+    their own connections, and admins see and revoke every connection in the
+    workspace.
+  - **"Who may connect AI apps"**, a workspace security setting: admins only
+    (the default), all members, or off. It is applied on every call, so a
+    connection ends as soon as its owner no longer qualifies (an admin demoted
+    under "admins only", for example). Turning on single sign-on or two-step
+    verification also ends the workspace's connections.
+  - **Audit log:** connecting an app, revoking one, a reused token and changes
+    to the setting are recorded in the workspace audit log, in the API keys
+    area.
+  - **Standards:** the authorization server follows OAuth 2.1 with PKCE
+    (`/api/v1/oauth/authorize`, `/token`, `/revoke`, and `/register` for
+    dynamic client registration), RFC 9728 and RFC 8414 discovery metadata
+    (relayed by the webapp at the well-known addresses), and client ID metadata
+    documents, fetched through the SSRF guard. Apps may only redirect to an
+    allow-list, `MCP_OAUTH_REDIRECT_HOSTS` (`chatgpt.com` and `claude.ai` by
+    default), plus loopback addresses.
+  - **Migration `0042`** adds the token store (five tables, empty while the
+    switch is off), and a daily job purges what has expired.
+- Every MCP tool now has a title and explicit behaviour hints (`readOnlyHint`,
+  `destructiveHint`, `openWorldHint`, and `idempotentHint` where it applies),
+  which OpenAI's app review requires. `publish_form` and `update_form` are
+  marked destructive, and `publish_form` is the only open-world tool.
+- With OAuth sign-in on, a tool refused to a connection for a scope it was not
+  granted tells the app which scopes to ask for
+  (`_meta["mcp/www_authenticate"]`, `error="insufficient_scope"`), so ChatGPT
+  can ask you to grant it. It does so only when you could grant that scope in
+  the workspace. API keys get the same refusal as before.
+- The webapp serves OpenAI's domain verification of the ChatGPT app at
+  `/.well-known/openai-apps-challenge`: the `OPENAI_APPS_CHALLENGE` setting as
+  plain text, or 404 while it is unset.
+
+### Changed
+
+- CI runs on a pull request only when its opener is a code owner or the pull
+  request has the `ci-approved` label, so Dependabot's pull requests and those
+  from forks wait for someone to approve them (see [docs/ci.md](docs/ci.md)).
+- Dependency updates across the services, in one change: FastAPI 0.168,
+  uvicorn 0.57, Temporal's Python SDK 1.38, protobuf 7.37, the Google API
+  clients, `cryptography` 51 in the Google Forms integration and the Temporal
+  worker (the backend and auth stay on 50, which `fastapi-mail` requires),
+  ReportLab 5.1.3 and other minor and patch updates; in the webapp,
+  `framer-motion` 15, `react-chartjs-2` 6, `eslint-config-prettier` 10 and
+  `@trivago/prettier-plugin-sort-imports` 7.
+- The Claude plugin's listing links to the terms of service, to GitHub issues
+  for support, and to the plugin's README as its documentation.
+- The Claude plugin's README describes only what the plugin does for users.
+  Installing it from this repository and working on it are now described in
+  [docs/claude-plugin.md](docs/claude-plugin.md), outside the plugin folder,
+  because the plugin directory refuses commands and configuration file names in
+  a plugin's text.
+
 ## [5.3.1] - 2026-12-15
 
 5.3.1 fixes background jobs, which 5.3.0 broke: on a stack upgraded to 5.3.0, no job could be queued and the jobs worker did not start. Upgrade straight from 5.2.0 to 5.3.1 and skip 5.3.0. 5.3.1 has everything 5.3.0 added (see below).
@@ -4139,7 +4222,8 @@ form building, form theming, and self-hosted analytics.
   [v2.2.0 release](https://github.com/bettercollected/bettercollected/releases/tag/v2.2.0)
   and earlier tags for prior history.
 
-[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.3.1...HEAD
+[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.4.0...HEAD
+[5.4.0]: https://github.com/bettercollected/bettercollected/compare/v5.3.1...v5.4.0
 [5.3.1]: https://github.com/bettercollected/bettercollected/compare/v5.3.0...v5.3.1
 [5.3.0]: https://github.com/bettercollected/bettercollected/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/bettercollected/bettercollected/compare/v5.1.0...v5.2.0
