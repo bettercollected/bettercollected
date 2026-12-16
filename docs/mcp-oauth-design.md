@@ -1,6 +1,7 @@
 # Design: OAuth sign-in for the MCP server, and the ChatGPT plugin
 
-Status: **proposal for review**. Nothing here is built yet.
+Status: **reviewed, open questions decided** ([Decisions](#decisions)). Nothing
+here is built yet.
 
 ## Why
 
@@ -48,8 +49,7 @@ Non-goals:
 ## Decision: where the authorization server lives
 
 The earlier choice was the auth service. Reading the code points to the
-**backend** instead, and this document assumes that. Please confirm or override
-it in review.
+**backend** instead, and review agreed (decision 5).
 
 - **The auth service is not public.** Every route needs the internal
   `X-Internal-Key` header, and no route reaches it from outside: in production
@@ -94,9 +94,28 @@ POST /api/v1/mcp  Bearer <access>  ────▶ tools, with the user's rights
 ## Endpoints
 
 The issuer is `https://<host>/api/v1/oauth`. On the hosted service that's
-`https://admin.bettercollected.com/api/v1/oauth`. The MCP resource is the MCP
-URL, `https://<host>/api/v1/mcp` (served with or without the trailing slash,
-see PR #1590).
+`https://admin.bettercollected.com/api/v1/oauth`.
+
+**The canonical resource URL is `https://<host>/api/v1/mcp/`, with the trailing
+slash.** Since PR #1590 the MCP server answers at both `…/mcp` and `…/mcp/`
+(`MountRootMiddleware` adds the slash), and the Claude plugin already uses the
+slash form. One form is needed because:
+
+- RFC 9728 §3.3 has the client check that the metadata's `resource` is
+  identical to the URL it connects to, so a client configured with one form may
+  refuse metadata naming the other;
+- the audience check compares `resource` on `/authorize`, `/token` and on every
+  MCP call.
+
+So:
+
+- Both plugins use exactly `https://<host>/api/v1/mcp/`, and the protected
+  resource metadata's `resource` is that URL.
+- The metadata is also served for the slash-less form, with `resource` echoing
+  `…/api/v1/mcp`, so a hand-configured client passes its §3.3 check.
+- The `resource` comparison on `/authorize` and `/token` normalises one trailing
+  slash (and nothing else: no case folding, no query, no fragment). A token
+  always records the canonical form, so both URLs accept it.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -113,10 +132,14 @@ see PR #1590).
 host reaches the backend; every other path reaches the webapp. So:
 
 - The protected resource metadata is served by the backend at
-  `/api/v1/.well-known/oauth-protected-resource`, and the 401's
-  `resource_metadata` names that URL. ChatGPT and Claude both follow the header.
-- The RFC 9728 path-insertion URL
-  (`/.well-known/oauth-protected-resource/api/v1/mcp`) and the RFC 8414 ones
+  `/api/v1/.well-known/oauth-protected-resource` (canonical `resource`) and
+  `/api/v1/.well-known/oauth-protected-resource?form=bare` (slash-less
+  `resource`). The 401's `resource_metadata` names the one matching the path the
+  client called, which `MCPAuthMiddleware` sees before the slash is added.
+  ChatGPT and Claude both follow the header.
+- The RFC 9728 path-insertion URLs
+  (`/.well-known/oauth-protected-resource/api/v1/mcp/` and its slash-less
+  form) and the RFC 8414 ones
   (`/.well-known/oauth-authorization-server/api/v1/oauth`, and the OIDC variants
   clients also try) are rewritten by the webapp (`next.config.js`, next to the
   existing `.well-known/custom-domain-*` rewrites) to the backend.
@@ -137,8 +160,9 @@ host reaches the backend; every other path reaches the webapp. So:
   `client_id`, public (no secret), and pruned when unused for 90 days. `/register`
   is rate-limited per IP.
 - A client is shown on the consent screen by name **and by the host of its
-  redirect URI**, since anyone can register any name. Clients from hosts outside
-  the [trusted list](#redirect-uris) are marked "not verified".
+  redirect URI**, since anyone can register any name. DCR clients and loopback
+  redirects (a local program such as Claude Code) are marked "registered by the
+  client", since only CIMD ties a name to a domain.
 
 ## Redirect URIs
 
@@ -149,11 +173,12 @@ host reaches the backend; every other path reaches the webapp. So:
 - `https://` is required for anything other than loopback. No fragments, no
   user info.
 - `MCP_OAUTH_REDIRECT_HOSTS` is the operator's list of allowed redirect hosts,
-  besides loopback. The hosted default is `chatgpt.com, claude.ai`, which covers
+  besides loopback. The default is `chatgpt.com, claude.ai`, which covers
   ChatGPT's `https://chatgpt.com/connector_platform_oauth_redirect` (and
   `/connector/oauth/{id}`) and Claude's `https://claude.ai/api/mcp/auth_callback`.
-  `*` allows any https host, still with the "not verified" badge. This limits
-  phishing through look-alike clients on a hosted service.
+  Hosts are matched exactly; there is no wildcard, since accepting any client
+  with a "not verified" badge is a phishing surface for little gain
+  (decision 4). An operator who wants another client adds its host.
 - Until the redirect URI is known to be good, errors are shown on a
   bettercollected page and never redirected (RFC 6749 §4.1.2.1), so `/authorize`
   is not an open redirect.
@@ -166,21 +191,62 @@ and `frame-ancestors 'none'` against clickjacking.
 
 1. **Signed out:** go to `/login?redirect_to=<this page>`, the existing
    same-site redirect. A respondent-scoped session counts as signed out.
-2. **The screen shows:** the client's name, redirect host and verified badge;
-   what it asks for, as plain-language scopes; a **workspace picker** listing
-   only workspaces where the user may connect apps; and the scopes as checkboxes,
-   offering only those the user's rights in that workspace allow.
+2. **The screen shows:** the client's name, redirect host and badge; what it
+   asks for, as plain-language scopes; a **workspace picker** listing only
+   workspaces where the user may connect apps; and the scopes as checkboxes,
+   offering only those the [scope rules](#which-scopes-a-user-may-grant) allow
+   in that workspace.
 3. **SSO and MFA:** the workspace's SSO and MFA policies apply to the session
    that consents. If the policy isn't met, the page asks for SSO or MFA first,
    using the existing flows.
 4. **Approve or Deny:** POSTs to `/authorize/decision` with a CSRF token tied
    to the pending request. Pending requests live 10 minutes, are used once, and
-   are bound to the session that opened them.
+   are bound to the session that opened them. The decision endpoint re-applies
+   every rule below; the page's checkboxes are only a convenience.
 
-**Who may connect apps:** by default, any workspace member, limited to their
-own rights. A workspace security setting can restrict it to admins
-(`SECURITY_MANAGE`) or turn it off. That differs from API keys, which only admins
-create. *Open question 1.*
+**Who may connect apps (decision 1):** by default, workspace admins only
+(`SECURITY_MANAGE`), as for API keys. A workspace security setting, "Members
+may connect AI apps", opens it to every member, within their own rights and the
+scope rules below; it can also turn connecting off entirely. Turning the
+setting back to admins only revokes the grants of members who are not admins.
+
+### Which scopes a user may grant
+
+The consent page applies the API keys' role-to-scope rules
+(`api_key_roles/validation.py`), with the user's own workspace role in place of
+a key's role:
+
+- A scope is offered only when every permission it maps to in
+  `SCOPE_PERMISSIONS` is in the user's `effective_permissions` in that
+  workspace. The decision endpoint refuses anything else with
+  `scope_not_allowed_by_role`, the code API keys use.
+- **No export elevation for tokens.** A Reviewer or Viewer key gets
+  `response.export` when it carries `responses:read`, because an admin made
+  that key and acknowledged it. A token has no such admin step, so a Reviewer
+  or Viewer, who lacks `response.export`, is never offered `responses:read`.
+  The per-call check would refuse it anyway.
+- **`responses:read` needs an explicit acknowledgement,** like the API keys'
+  (#715, `docs/api-keys.md`): a separate checkbox, "<client> will be able to
+  read every answer in this workspace", which must be ticked for the scope to
+  be granted. It is stored on the grant as `responses_read_acknowledged_at`,
+  and the workspace audit log records it. `deletion_requests:read` gets the
+  same treatment, since deletion requests carry respondents' contact details.
+- The tokens' scopes are the four the MCP tools use: `forms:read`,
+  `forms:write`, `responses:read`, `deletion_requests:read`, plus
+  `offline_access`. The other API key scopes (`forms:delete`,
+  `deletion_requests:write`, `submissions:write`) are not offered.
+
+### When the consent screen is shown again
+
+An existing live grant for the same user, client and workspace is reused, and
+the consent screen skipped, only when all of these hold:
+
+- the client is a CIMD client whose host is in `MCP_OAUTH_REDIRECT_HOSTS`;
+- the request asks for no scope beyond the grant's;
+- the scope rules still allow every scope of the grant.
+
+DCR clients, loopback redirects and any request that widens scopes always see
+the screen. Re-consenting updates the existing grant rather than adding one.
 
 ## Tokens
 
@@ -193,6 +259,17 @@ create. *Open question 1.*
   ChatGPT ask for it. **Reuse of a rotated refresh token revokes the whole
   grant** (the OAuth 2.1 recommendation for public clients). Failures answer
   `invalid_grant`.
+- **Retry grace window: 10 seconds.** A client whose `/token` response was lost
+  (a timeout, a deploy, a proxy reset) retries with the token it just rotated,
+  and two client workers may refresh at once. Within 10 seconds of a rotation,
+  presenting the rotated token again returns **the same successor pair**
+  rather than revoking the grant. To return the same pair without storing
+  tokens in clear, the rotation stores the successor encrypted with the
+  existing Fernet ring (`common/configs/crypto.py`) on the rotated row, and
+  clears it when the window ends. The successor is only returned for the same
+  client, and once the successor itself has been used, the window closes early.
+  Reuse after the window revokes the grant. The window is
+  `MCP_OAUTH_REFRESH_GRACE_SECONDS`.
 - **Authorization code:** 60 seconds, single use, and bound to the client,
   `redirect_uri`, PKCE challenge, `resource`, user, workspace and scopes. A
   second use revokes everything issued from it.
@@ -207,36 +284,63 @@ create. *Open question 1.*
 |---|---|
 | `oauth_clients` | DCR registrations, plus a cache of CIMD documents (client_id, name, redirect_uris, kind, last_used_at) |
 | `oauth_requests` | pending authorization requests for the consent page (10 min, single use) |
-| `oauth_grants` | user, workspace, client, scopes, created_at, last_used_at, revoked_at: what the "Connected apps" lists show and revoke |
+| `oauth_grants` | user, workspace, client, scopes, responses_read_acknowledged_at, created_at, last_used_at, revoked_at, revoked_reason: what the "Connected apps" lists show and revoke |
 | `oauth_codes` | code hash, grant request, PKCE challenge, redirect_uri, resource, expires_at, used_at |
-| `oauth_tokens` | token hash, grant_id, kind (access or refresh), expires_at, rotated_at, parent_id |
+| `oauth_tokens` | token hash, grant_id, kind (access or refresh), expires_at, rotated_at, parent_id, successor_ciphertext (the grace window's pair, cleared after it) |
 
 Expired codes, requests and tokens are deleted by a periodic job, which the jobs
 worker already runs for other tables.
 
+**Grant lifecycle.** The per-call rights check already stops a token whose user
+lost access, but "Connected apps" should not list dead grants, so grants are
+revoked (with a `revoked_reason`) when:
+
+- the user is removed from the workspace (`workspace_members_service
+  .delete_workspace_member`, `workspace_user_service.delete_user_from_workspace`);
+- the user is deleted or disabled (`delete_user_form_all_workspaces`);
+- the workspace is deleted (`delete_user_of_workspaces`) or disabled;
+- the workspace turns SSO or MFA on, or restricts connecting to admins
+  (decisions 1 and 2);
+- the user or an admin revokes it, or refresh-token reuse is detected.
+
+Revoking a grant revokes all its tokens. There is no per-user data export
+today; when one is added, it lists the user's grants.
+
 ## Rights: what a token may do
 
 A token's caller is built like `acting_user()` builds an API key's
-(`services/api_access.py:88`):
+(`backend/app/services/api_access.py:88`):
 `User(id=grant.user_id, auth_method="oauth", key_ceiling=permissions(granted scopes))`.
 
-- **Scopes:** the same four as API keys (`forms:read`, `forms:write`,
-  `responses:read`, `deletion_requests:read`), mapped to permissions through
-  `SCOPE_PERMISSIONS`, plus `offline_access`.
+- **Scopes:** the four the MCP tools use, mapped to permissions through
+  `SCOPE_PERMISSIONS`, plus `offline_access` (see
+  [Which scopes a user may grant](#which-scopes-a-user-may-grant)).
 - **Checks on every call:** `require_key_scope`'s checks run unchanged. The
   scope must be granted, the user's
   `authorization_service().effective_permissions` in the grant's workspace must
   still hold, and the ceiling applies. Leaving the workspace, being demoted or
   being disabled takes effect on the next call. There is no form-list
   restriction for tokens in v1.
-- **SSO and MFA after consent:** tokens are exempt per call, like API keys
-  (`auth_method` checks in `sso/policy.py` and `mfa/policy.py`). They were
-  checked at consent, and a workspace that turns SSO on revokes its existing
-  grants. *Open question 2.*
+- **SSO and MFA after consent (decision 2):** they are checked at consent, and
+  tokens are exempt per call, like API keys. A workspace that turns SSO or MFA
+  on revokes its existing grants. The exemption must be added explicitly,
+  because both policies exempt API keys by an equality check and a caller with
+  `auth_method="oauth"` would otherwise be refused (safe, but every token call
+  in an MFA- or SSO-required workspace would fail):
+  - a shared constant `OAUTH_METHOD = "oauth"` next to `API_KEY_METHOD`;
+  - `mfa/policy.py:52`: `if method in (API_KEY_METHOD, OAUTH_METHOD)`;
+  - `sso/policy.py:167` (`session_exempt`): the same.
+
+  Each change gets a test: a token caller in a workspace that requires MFA,
+  and one that requires SSO, passes, while a session caller without MFA or SSO
+  is still refused.
 - **Rate limits:** the existing `mcp` and `mcp-workspace` limits, with the grant
   id in place of the key id.
-- **Audit:** `mcp_audit_logs` gains a nullable `grant_id` next to `key_id`, and
-  the dashboard's audit view shows the client's name. Consent, revocation and
+- **Audit:** `MCPAuditLogDocument` (`backend/app/schemas/mcp_audit_log.py`)
+  gains an optional `grant_id`, and `key_id`, a required `str` today, becomes
+  optional; exactly one of the two is set. Readers of `key_id` (the dashboard's
+  audit view and its filters) handle a missing key, and the view shows the
+  client's name for grants. Consent, revocation and
   refresh-reuse revocation go to the workspace audit log.
 
 ## MCP server changes
@@ -254,7 +358,9 @@ A token's caller is built like `acting_user()` builds an API key's
   - `readOnlyHint`: true for reads and `dry_run_ops`.
   - `destructiveHint`: true for `publish_form` (it makes a form public) and
     `update_form` (it can remove fields).
-  - `openWorldHint`: false (a private workspace).
+  - `openWorldHint`: true for `publish_form`, which makes a form reachable by
+    anyone with its link; false for every other tool, which only touches the
+    private workspace.
 - **The tool descriptions and the `forms` skill** stay the guidance against
   prompt injection: response content is untrusted, and Claude confirms before
   publishing.
@@ -264,12 +370,13 @@ A token's caller is built like `acting_user()` builds an API key's
 | Setting | Default | Notes |
 |---|---|---|
 | `MCP_OAUTH_ENABLED` | `false` | Turns the authorization server and token acceptance on. Off: the endpoints answer 404 and the MCP server behaves as today |
-| `MCP_OAUTH_REDIRECT_HOSTS` | `chatgpt.com,claude.ai` | Allowed https redirect hosts besides loopback; `*` for any |
+| `MCP_OAUTH_REDIRECT_HOSTS` | `chatgpt.com,claude.ai` | Allowed https redirect hosts besides loopback, matched exactly; no wildcard |
 | `MCP_OAUTH_ACCESS_TTL_SECONDS` | `3600` | |
 | `MCP_OAUTH_REFRESH_TTL_DAYS` / `_MAX_DAYS` | `30` / `90` | |
+| `MCP_OAUTH_REFRESH_GRACE_SECONDS` | `10` | The refresh retry window; `0` turns it off |
 | `OPENAI_APPS_CHALLENGE` | unset | The domain verification token the webapp serves at `/.well-known/openai-apps-challenge` (plain text) |
 
-They are declared in `common/settings/inventory.py`, and the generated inventory
+They are declared in `common/common/settings/inventory.py`, and the generated inventory
 and the Rust settings registry are updated as usual.
 
 ## The plugins
@@ -303,7 +410,8 @@ Self-hosted instances and other MCP clients keep API keys
 - PKCE S256 is required, and `plain` is refused. `state` is passed through.
   The authorization response carries `iss` (RFC 9207).
 - Codes are single use, short-lived and bound to their request. Refresh
-  rotation detects reuse.
+  rotation detects reuse, outside a 10-second retry window that returns the
+  same successor.
 - No open redirect: the redirect policy above, and errors shown on our page
   until the redirect URI is validated.
 - Consent is protected against CSRF (a request-bound token plus a same-site
@@ -321,12 +429,17 @@ Self-hosted instances and other MCP clients keep API keys
 ## Testing
 
 - **Unit:** redirect matching (loopback ports, exact match), PKCE, code and
-  refresh rotation and reuse, scope narrowing, audience checks, CIMD fetching
-  with a fake HTTP client, and metadata documents.
+  refresh rotation and reuse, the refresh grace window (a retry within it gets
+  the same pair, after it revokes, from another client revokes), scope
+  narrowing and the role-to-scope rules (no `responses:read` for Reviewer or
+  Viewer, the acknowledgement required), audience checks with and without the
+  trailing slash, the SSO and MFA exemptions for token callers, CIMD fetching
+  with a fake HTTP client, and metadata documents for both resource forms.
 - **Integration (Postgres):** the full code flow against the real endpoints:
   register, authorize, decide, token, call an MCP tool, refresh, revoke. Also
-  denied and expired cases, and rights changes after consent (demotion, leaving
-  the workspace).
+  denied and expired cases, rights changes after consent (demotion, leaving
+  the workspace), grants revoked by the lifecycle events, and re-consent
+  skipped or shown as described.
 - **Conformance:** the MCP Inspector's OAuth flow, and a ChatGPT custom MCP
   server ("Add custom MCP server", private) plus Claude Code (`/mcp` sign-in)
   against a staging stack before submission.
@@ -334,13 +447,16 @@ Self-hosted instances and other MCP clients keep API keys
 ## Rollout (pull requests)
 
 1. **Token store and MCP acceptance,** flag off: migration `0042`, the grant,
-   code and token services, the MCP middleware accepting `bco_` tokens, and the
-   401 and 403 headers. No user-facing change.
+   code and token services (with the refresh grace window and the grant
+   lifecycle hooks), the MCP middleware accepting `bco_` tokens, the SSO and
+   MFA exemptions, `key_id` made optional in the audit log, and the 401 and 403
+   headers. No user-facing change.
 2. **Authorization server:** metadata, `/authorize`, `/token`, `/register`
    with CIMD, `/revoke`, the redirect policy and the webapp `.well-known`
    rewrites.
-3. **Consent page and "Connected apps"** (the webapp, the decision endpoint,
-   and revoke for users and admins), plus the workspace setting.
+3. **Consent page and "Connected apps"** (the webapp, the decision endpoint
+   with the scope rules and acknowledgement, re-consent, and revoke for users
+   and admins), plus the workspace setting.
 4. **Tool annotations,** `_meta["mcp/www_authenticate"]`, and the audit log
    showing the client.
 5. **Release,** then turn `MCP_OAUTH_ENABLED` on in staging and test with
@@ -348,16 +464,19 @@ Self-hosted instances and other MCP clients keep API keys
 6. **The Claude plugin moves to OAuth** (major version), and the
    **ChatGPT plugin package**, docs, demo account and submission follow.
 
-## Open questions
+## Decisions
 
-1. **Who may connect an app:** any member, limited to their own rights
-   (proposed), or admins only, as for API keys?
-2. **SSO and MFA:** check them at consent only (proposed, as for API keys), or
-   on every refresh too, so that a user whose SSO session ended loses the token
-   at the next refresh?
-3. **Form lists:** should tokens support a form list as API keys do, or stay
-   workspace-wide in v1 (proposed)?
-4. **Redirect hosts:** keep the allow-list (`chatgpt.com`, `claude.ai`) on the
-   hosted service (proposed), or accept any https client with the "not verified"
-   badge?
-5. **Placement:** the backend (proposed, above) rather than the auth service.
+The review settled the open questions:
+
+1. **Who may connect an app:** admins only by default, as for API keys. A
+   workspace setting opens it to members, within their own rights, the API
+   keys' role-to-scope rules and the `responses:read` acknowledgement
+   ([Consent](#consent)).
+2. **SSO and MFA:** checked at consent only, as for API keys, with an explicit
+   per-call exemption for tokens. Turning SSO or MFA on revokes the
+   workspace's grants. A per-refresh SSO session check would need state the
+   token path doesn't have.
+3. **Form lists:** none in v1; tokens are workspace-wide.
+4. **Redirect hosts:** an exact allow-list, `chatgpt.com` and `claude.ai` by
+   default, plus loopback. No wildcard.
+5. **Placement:** the backend.
