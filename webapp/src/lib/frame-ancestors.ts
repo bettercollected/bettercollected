@@ -8,6 +8,9 @@
  * DASHBOARD_DOMAIN and HTTP_SCHEME.
  */
 
+/** A page no site may frame, this one included (the OAuth consent page). */
+export const NO_FRAMING = "frame-ancestors 'none'";
+
 // scheme://host[:port] and nothing that could add a source or a directive
 const ORIGIN = /^https?:\/\/[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$/;
 

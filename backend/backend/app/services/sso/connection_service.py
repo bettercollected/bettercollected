@@ -1050,6 +1050,10 @@ class SsoConnectionService:
                 user.id,
                 sorted(k for k in fields if k != "updated_at"),
             )
+        if switching_on and self._oauth is not None:
+            # and again after it is stored: a consent in flight meanwhile (it
+            # checks again too, services/mcp_oauth/consent.py)
+            await self._oauth.revoke_workspaces([workspace_id], REVOKED_SSO_REQUIRED)
         if "sso_default_role" in fields and self._on_default_role_changed:
             await self._on_default_role_changed(workspace)
         revoked = None

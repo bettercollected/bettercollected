@@ -50,6 +50,12 @@ CODE_OK = "ok"
 CODE_UNKNOWN = "unknown"  # no such code, or it expired, or its grant ended
 CODE_REUSED = "reused"  # already used: its grant was revoked
 
+# bind_request / claim_request outcomes
+REQUEST_OK = "ok"
+REQUEST_GONE = "gone"  # unknown, expired or already used
+REQUEST_OTHER_SESSION = "other_session"  # opened in another browser session
+REQUEST_BAD_CSRF = "bad_csrf"
+
 # rotate_refresh outcomes
 REFRESH_ISSUED = "issued"  # a new pair
 REFRESH_REPLAYED = "replayed"  # the same pair again, within the grace window
@@ -295,6 +301,62 @@ class PostgresMcpOAuthRepository(RecordRepository):
         return await self.one_of(
             OAuthRequestRow, OAuthRequestDocument, OAuthRequestRow.id == str(request_id)
         )
+
+    async def _locked_request(self, session, request_id):
+        doc = (
+            await session.execute(
+                select(OAuthRequestRow.doc)
+                .where(OAuthRequestRow.id == str(request_id))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        return None if doc is None else decode(OAuthRequestDocument, doc)
+
+    async def bind_request(
+        self, request_id: str, session_id: str, csrf_hash: str, now: dt.datetime
+    ) -> Tuple[str, Optional[OAuthRequestDocument]]:
+        """Bind a pending request to the browser session that opened the
+        consent page, and store the hash of the page's new CSRF token (the
+        latest page load's token is the one that counts). ``(REQUEST_OK,
+        request)``, ``(REQUEST_GONE, None)`` (unknown, expired or used) or
+        ``(REQUEST_OTHER_SESSION, None)``."""
+        async with self._session() as session, session.begin():
+            request = await self._locked_request(session, request_id)
+            if request is None or request.used_at or request.expires_at <= now:
+                return REQUEST_GONE, None
+            if request.session_id and request.session_id != session_id:
+                return REQUEST_OTHER_SESSION, None
+            request.session_id = session_id
+            request.csrf_hash = csrf_hash
+            await session.execute(
+                self._upsert_statement(row_values(request), OAuthRequestRow)
+            )
+            return REQUEST_OK, request
+
+    async def claim_request(
+        self,
+        request_id: str,
+        session_id: str,
+        check_csrf: Callable[[str], bool],
+        now: dt.datetime,
+    ) -> Tuple[str, Optional[OAuthRequestDocument]]:
+        """Use a pending request once, for the decision: it must be live,
+        bound to ``session_id``, and ``check_csrf(stored hash)`` must pass.
+        ``(REQUEST_OK, request)`` or ``(REQUEST_GONE | REQUEST_OTHER_SESSION |
+        REQUEST_BAD_CSRF, None)``; only an OK claim marks it used."""
+        async with self._session() as session, session.begin():
+            request = await self._locked_request(session, request_id)
+            if request is None or request.used_at or request.expires_at <= now:
+                return REQUEST_GONE, None
+            if not request.session_id or request.session_id != session_id:
+                return REQUEST_OTHER_SESSION, None
+            if not request.csrf_hash or not check_csrf(request.csrf_hash):
+                return REQUEST_BAD_CSRF, None
+            request.used_at = now
+            await session.execute(
+                self._upsert_statement(row_values(request), OAuthRequestRow)
+            )
+            return REQUEST_OK, request
 
     # -- codes -----------------------------------------------------------------
     async def add_code(self, code: OAuthCodeDocument) -> None:

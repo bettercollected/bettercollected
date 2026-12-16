@@ -31,6 +31,11 @@ describe('AI tabs', () => {
         expect(keys(aiTabs('acme', can))).toEqual(expected);
     });
 
+    it('shows a member MCP while they have AI apps connected there (to see and revoke them)', () => {
+        expect(keys(aiTabs('acme', MEMBER, { mcpForMembers: true }))).toEqual(['memory', 'mcp', 'settings']);
+        expect(keys(aiTabs('acme', MEMBER, { mcpForMembers: false }))).toEqual(['memory', 'settings']);
+    });
+
     it.each([
         ['an owner', OWNER, '/acme/dashboard/ai/profile'],
         ['someone who manages AI', AI_ADMIN, '/acme/dashboard/ai/profile'],

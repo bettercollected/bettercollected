@@ -10,6 +10,9 @@ import '@app/shared/hocs/i18n-provider';
 import AISectionLayout from './_components/ai-section-layout';
 import AIPage from './page';
 
+// the connected AI apps (OAuth sign-in) have their own tests: components/connected-apps
+vi.mock('@app/components/connected-apps/connected-apps', () => ({ default: () => null, useHasConnectedApps: () => false }));
+
 let pathname = '/acme/dashboard/ai/memory';
 const replace = vi.fn();
 vi.mock('next/navigation', () => ({

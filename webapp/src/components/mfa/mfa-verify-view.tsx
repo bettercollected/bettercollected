@@ -10,12 +10,17 @@ import { PAGE_CARD } from '@app/components/ui/page-surface';
 import { Button } from '@app/shadcn/components/ui/button';
 import { useGetMfaStatusQuery, useLogoutMutation } from '@app/store/auth/api';
 import { navigateTo } from '@app/utils/browser-navigation';
+import { isConsentPath } from '@app/lib/mcp-oauth';
 import { safeNextPath } from '@app/utils/mfa';
 
-/** Where to go once the session meets the workspace's rule: the page it was on (a dashboard page of this workspace), else the dashboard. */
+/**
+ * Where to go once the session meets the workspace's rule: the page it was on (a dashboard page of this workspace, or
+ * an AI app's consent page, which this same session opened), else the dashboard.
+ */
 export function verifiedDestination(workspaceName: string, next: string | undefined): string {
     const dashboard = `/${encodeURIComponent(workspaceName)}/dashboard`;
     const path = safeNextPath(next);
+    if (path && isConsentPath(path)) return path;
     return path && (path === dashboard || path.startsWith(`${dashboard}/`) || path.startsWith(`${dashboard}?`)) ? path : dashboard;
 }
 

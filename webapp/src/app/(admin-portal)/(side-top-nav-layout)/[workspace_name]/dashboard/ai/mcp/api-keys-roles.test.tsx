@@ -14,6 +14,9 @@ import { axeViolations } from '@app/test/axe';
 
 import APIKeysPage from './page';
 
+// the connected AI apps (OAuth sign-in) have their own tests: components/connected-apps
+vi.mock('@app/components/connected-apps/connected-apps', () => ({ default: () => null, useHasConnectedApps: () => false }));
+
 const served: { roles: boolean } = { roles: true };
 vi.mock('@app/lib/hooks/use-workspace-permissions', () => ({
     useWorkspacePermissions: () => ({ can: (p: string) => p === WorkspacePermission.SECURITY_MANAGE, submissionsApiEnabled: true, apiKeyRolesEnabled: served.roles })

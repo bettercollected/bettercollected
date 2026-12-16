@@ -9211,11 +9211,12 @@
   "document": "WorkspaceUserDocument"
  },
  "workspaces/full": {
-  "checksum": "sha256:952153c588616d07e839874d6a5541137339abd4f58ed3f01908377599f9d496",
+  "checksum": "sha256:37b4e7e25897a3c34c89b0b5bdf5138e464bf45f1f66fc94b2183b759b8bb7fd",
   "doc": {
    "_id": {
     "$oid": "a809c17de9bfb723bacb0d11"
    },
+   "ai_apps": "WorkspaceDocument.ai_apps tëxt ✓ \"quoted\" \\ line\nbreak",
    "ai_disabled_at": "2026-03-04T05:06:07.891234+02:00",
    "ai_disabled_by": "WorkspaceDocument.ai_disabled_by tëxt ✓ \"quoted\" \\ line\nbreak",
    "ai_enabled": true,
@@ -9470,11 +9471,12 @@
   "document": "WorkspaceDocument"
  },
  "workspaces/minimal": {
-  "checksum": "sha256:5a3dad02b73c02acc1790404addb6a2f32da244eadf09b3da676ed062f3f2d66",
+  "checksum": "sha256:e1383908c6931979a3f897cb6095142bcbfe392f6d2940256253ee30b8cc62b9",
   "doc": {
    "_id": {
     "$oid": "0662a96fe8066d1ed2683b39"
    },
+   "ai_apps": null,
    "ai_disabled_at": null,
    "ai_disabled_by": null,
    "ai_enabled": false,
@@ -9517,11 +9519,12 @@
   "document": "WorkspaceDocument"
  },
  "workspaces/naive": {
-  "checksum": "sha256:886e59e82a66223ee8bdaef47bad279d01fb0ee65b6a6d01878bab67e6e2e6cf",
+  "checksum": "sha256:e14cdccc26b823aae7f5c64c06dfd49288b94438306f0719c7df44f60ef5e790",
   "doc": {
    "_id": {
     "$oid": "89649ece376f31ff66edc1a2"
    },
+   "ai_apps": "WorkspaceDocument.ai_apps tëxt ✓ \"quoted\" \\ line\nbreak",
    "ai_disabled_at": "2026-03-04T05:06:07.891234",
    "ai_disabled_by": "WorkspaceDocument.ai_disabled_by tëxt ✓ \"quoted\" \\ line\nbreak",
    "ai_enabled": true,
@@ -9776,11 +9779,12 @@
   "document": "WorkspaceDocument"
  },
  "workspaces/nulls": {
-  "checksum": "sha256:674a9fd36119b615e39c828b8edf5073d37856f720c5f4a8ee77719a01275ef1",
+  "checksum": "sha256:fb7103ff694d6982dffb35e4b3783ecba09e1385c74a3aaef4e317bd4cbbb10c",
   "doc": {
    "_id": {
     "$oid": "8078bb88933d2e712c661301"
    },
+   "ai_apps": null,
    "ai_disabled_at": null,
    "ai_disabled_by": null,
    "ai_enabled": null,
