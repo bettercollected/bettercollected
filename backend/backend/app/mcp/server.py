@@ -61,6 +61,7 @@ from backend.app.services.mcp_oauth.service import (
     ACCESS_PREFIX,
     TOOL_SCOPES,
     api_root,
+    grantable_scopes,
     oauth_enabled,
 )
 from backend.app.services.form_spec.checks import check_spec_document
@@ -212,7 +213,7 @@ async def _key(
             await _audit(creates, False, _error_text(e))
         # Our HTTPException carries the message in `content`, which str() drops
         # — re-raise as ValueError so the MCP client sees why it was denied.
-        challenge = _scope_challenge(key, scope, e)
+        challenge = await _scope_challenge(key, scope, e)
         if challenge:
             # an OAuth token without the scope: the same text, and the client
             # is told which scope to sign in again for
@@ -887,7 +888,7 @@ def _challenge(
     return value
 
 
-def _scope_challenge(
+async def _scope_challenge(
     key: WorkspaceAPIKeyDocument, scope: str, error: HTTPException
 ) -> Optional[str]:
     """The challenge of a tool refused to an OAuth token for a scope its grant
@@ -896,11 +897,16 @@ def _scope_challenge(
     the one the tool needs (re-consent replaces a grant's scopes, so asking
     for the missing one alone would drop the others; the MCP authorization
     spec's scope challenge). None for an API key, and for any other refusal:
-    one about the person's own rights is not mended by signing in again."""
+    one about the person's own rights is not mended by signing in again.
+    None as well when the consent page would not offer the scope to the
+    person now (``grantable_scopes``): a Reviewer refused ``responses:read``
+    would otherwise approve the same grant again and loop."""
     content = error.content
     if not is_oauth_key(key) or scope not in TOOL_SCOPES:
         return None
     if not isinstance(content, dict) or content.get("code") != MISSING_SCOPE_CODE:
+        return None
+    if not await _may_grant(key, scope):
         return None
     wanted = set(key.scopes) | {scope}
     return _challenge(
@@ -910,6 +916,17 @@ def _scope_challenge(
         description=f"This connection lacks the {scope} scope. Sign in again "
         "to grant it.",
     )
+
+
+async def _may_grant(key: WorkspaceAPIKeyDocument, scope: str) -> bool:
+    """Whether the person behind an OAuth token could grant ``scope`` in its
+    workspace now. Only on the refusal path, so the lookup costs nothing on a
+    call that goes through."""
+    authorization = _c().authorization_service()
+    held = await authorization.effective_permissions(
+        acting_user(key, with_ceiling=False), key.workspace_id
+    )
+    return scope in grantable_scopes(held)
 
 
 async def _authenticate(token: str) -> Optional[WorkspaceAPIKeyDocument]:

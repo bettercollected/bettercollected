@@ -207,6 +207,28 @@ async def test_a_refusal_on_the_persons_rights_gets_no_challenge(
     assert "Forbidden" in refused["content"][0]["text"]
 
 
+@pytest.mark.parametrize("role", ["VIEWER", "REVIEWER"])
+async def test_a_scope_the_person_could_not_grant_gets_no_challenge(
+    client: AsyncClient, workspace, workspace_form, oauth_on, role
+):
+    """The consent page never offers a Reviewer or Viewer ``responses:read``
+    (no export elevation for tokens), so asking them to sign in again for it
+    would only loop: the refusal carries no challenge."""
+    person = await _member(workspace, WorkspaceRoles(role))
+    _grant, pair = await _connect(
+        workspace, user=person, scopes=["forms:read", "offline_access"]
+    )
+    refused = await _call_tool(
+        client,
+        pair.access_token,
+        "list_responses",
+        {"form_id": workspace_form.form_id},
+    )
+    assert refused.get("isError") is True
+    assert "_meta" not in refused
+    assert "responses:read" in refused["content"][0]["text"]
+
+
 @pytest.mark.parametrize("demoted_to", ["VIEWER", "REVIEWER"])
 async def test_rights_are_rechecked_on_every_call(
     client: AsyncClient,
