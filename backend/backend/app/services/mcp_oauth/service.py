@@ -74,6 +74,21 @@ TOKEN_SCOPES = frozenset(TOOL_SCOPES + (OFFLINE_ACCESS,))
 # respondents' answers, or their contact details, to the client.
 ACKNOWLEDGED_SCOPES = frozenset({"responses:read", "deletion_requests:read"})
 
+
+def grantable_scopes(held: Iterable) -> List[str]:
+    """The tool scopes a person holding the permissions ``held`` (their
+    ``effective_permissions`` in a workspace) may grant: those whose every
+    ``SCOPE_PERMISSIONS`` permission they hold. No export elevation, unlike a
+    key with a Reviewer or Viewer role, since a token has no admin step. The
+    consent page offers these, and a tool refusal asks the client to sign in
+    again only for one of them."""
+    # imported here: api_access imports this package's key module
+    from backend.app.services.api_access import SCOPE_PERMISSIONS
+
+    held = set(held)
+    return [s for s in TOOL_SCOPES if set(SCOPE_PERMISSIONS[s]) <= held]
+
+
 # RFC 7636 §4.1: 43 to 128 characters of [A-Z a-z 0-9 - . _ ~]
 _VERIFIER = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
 _CHALLENGE = re.compile(r"^[A-Za-z0-9\-_]{43}$")

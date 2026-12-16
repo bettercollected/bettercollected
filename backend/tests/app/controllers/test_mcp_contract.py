@@ -7,9 +7,13 @@ and the workspace AI opt-in. Every call goes through the real
 /api/v1/mcp transport with a real Bearer API key; one test drives it with
 the SDK's own client, as an MCP client would.
 
-The snapshot is the tools/list reply as mcp 1.x served it. Change it only
-for a deliberate change to a tool: copy the new reply's
-``result.tools`` (and the initialize reply's ``instructions``) into it.
+The snapshot is the tools/list reply as mcp 1.x served it, plus each tool's
+title and annotations. Change it only for a deliberate change to a tool:
+copy the new reply's ``result.tools`` (and the initialize reply's
+``instructions``) into it, written with ``json.dumps(..., indent=2,
+sort_keys=True, ensure_ascii=False)``. Take the reply from the Python CI runs
+(``.github/workflows/test.yml``, 3.11): from 3.13 on, Python strips the
+indentation of docstrings itself, so the descriptions read differently there.
 """
 
 import json
@@ -132,6 +136,47 @@ def fake(monkeypatch):
 class TestToolList:
     def test_every_tool_has_a_scope(self):
         assert set(TOOL_SCOPES) == {t["name"] for t in SNAPSHOT["tools"]}
+
+    def test_every_tool_has_a_title_and_explicit_hints(self):
+        """OpenAI's app review requires readOnlyHint, destructiveHint and
+        openWorldHint as explicit booleans on every tool."""
+        for tool in SNAPSHOT["tools"]:
+            annotations = tool["annotations"]
+            assert tool["title"] and annotations["title"] == tool["title"]
+            for hint in ("readOnlyHint", "destructiveHint", "openWorldHint"):
+                assert isinstance(annotations[hint], bool), (tool["name"], hint)
+            # idempotentHint is set where it is clearly right, never as null
+            assert annotations.get("idempotentHint", False) in (True, False)
+
+        def having(hint):
+            return {t["name"] for t in SNAPSHOT["tools"] if t["annotations"][hint]}
+
+        assert having("readOnlyHint") == {
+            "list_forms",
+            "get_form",
+            "get_form_spec",
+            "validate_form",
+            "dry_run_ops",
+            "create_form_outline",
+            "get_ai_profile",
+            "list_responses",
+            "get_response",
+            "list_deletion_requests",
+        }
+        # publishing makes a form public; update_form can remove fields
+        assert having("destructiveHint") == {"publish_form", "update_form"}
+        assert having("openWorldHint") == {"publish_form"}
+
+    async def test_the_registered_tools_carry_the_annotations(self):
+        from backend.app.mcp.server import mcp
+
+        tools = {t.name: t for t in await mcp.list_tools()}
+        assert set(tools) == set(TOOL_SCOPES)
+        for expected in SNAPSHOT["tools"]:
+            served = tools[expected["name"]].annotations.model_dump(
+                by_alias=True, exclude_none=True
+            )
+            assert served == expected["annotations"], expected["name"]
 
     async def test_the_tool_list_is_the_snapshot(
         self, client: AsyncClient, workspace: Coroutine[Any, Any, WorkspaceDocument]
