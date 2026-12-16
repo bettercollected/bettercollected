@@ -961,6 +961,10 @@ ENV_ONLY_INVENTORY: Tuple[SettingSpec, ...] = (
           ENUM, tier=T5, default="required", choices=("required", "optional")),
     _secret("CUSTOM_DOMAIN_ORIGIN_VERIFICATION_TOKEN", "webapp", (WEBAPP,),
             "Token proving ownership of the origin.", tier=T5),
+    # public by design: anyone may fetch it, which is how OpenAI checks the domain
+    _text("OPENAI_APPS_CHALLENGE", "webapp", (WEBAPP,),
+          "OpenAI's domain verification token for the ChatGPT app, served as plain text at "
+          "/.well-known/openai-apps-challenge. Unset: 404.", tier=T5),
 )
 
 # Other names for a key (the first name a service reads wins).
