@@ -90,6 +90,11 @@ class RelativeRedirectMiddleware:
         await self.app(scope, receive, send_relative)
 
 
+# set in the scope of a request whose slash MountRootMiddleware added: the MCP
+# server names the protected resource metadata of the URL the client called
+ADDED_SLASH = "bc.mount_root_added_slash"
+
+
 class MountRootMiddleware:
     def __init__(self, app: ASGIApp, paths: Iterable[str]) -> None:
         self.app = app
@@ -98,6 +103,7 @@ class MountRootMiddleware:
     async def __call__(self, scope: Scope, receive: Callable, send: Callable) -> None:
         if scope["type"] == "http" and scope.get("path") in self.paths:
             scope = dict(scope)
+            scope[ADDED_SLASH] = True
             scope["path"] = scope["path"] + "/"
             raw = scope.get("raw_path")
             if raw is not None and not raw.endswith(b"/"):

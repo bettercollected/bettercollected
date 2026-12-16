@@ -137,6 +137,8 @@ from backend.app.services.media_library_service import MediaLibraryService
 from backend.app.services.image_service import ImageService
 from backend.app.services.ai.api_keys import APIKeyService
 from backend.app.services.api_key_lifecycle import ApiKeyLifecycle
+from backend.app.repositories.postgres.mcp_oauth import PostgresMcpOAuthRepository
+from backend.app.services.mcp_oauth.service import McpOAuthService
 from backend.app.services.ai.chat import FormAIChatService
 from backend.app.services.ai.proposals import FormAIProposalService
 from backend.app.services.ai.consent import AIConsentService
@@ -405,6 +407,13 @@ class AppContainer(containers.DeclarativeContainer):
     workspace_api_key_repo: PostgresWorkspaceAPIKeyRepository = providers.Singleton(
         PostgresWorkspaceAPIKeyRepository, pg_sessionmaker
     )
+    # the MCP server's OAuth sign-in (services/mcp_oauth, docs/mcp-oauth-design.md)
+    mcp_oauth_repo: PostgresMcpOAuthRepository = providers.Singleton(
+        PostgresMcpOAuthRepository, pg_sessionmaker
+    )
+    mcp_oauth_service: McpOAuthService = providers.Singleton(
+        McpOAuthService, repo=mcp_oauth_repo
+    )
     ai_preference_memory_repo: PostgresAIPreferenceMemoryRepository = providers.Singleton(
         PostgresAIPreferenceMemoryRepository, pg_sessionmaker
     )
@@ -648,6 +657,7 @@ class AppContainer(containers.DeclarativeContainer):
         ApiKeyLifecycle,
         api_key_repo=workspace_api_key_repo,
         audit_repo=workspace_audit_repo,
+        oauth_service=mcp_oauth_service,
     )
 
     workspace_user_service: WorkspaceUserService = providers.Singleton(
@@ -1117,6 +1127,7 @@ class AppContainer(containers.DeclarativeContainer):
         http_client=http_client,
         audit_repo=workspace_audit_repo,
         notifier=mfa_notifier,
+        oauth_service=mcp_oauth_service,
     )
 
     mfa_signin_service: MfaSignIn = providers.Singleton(
@@ -1179,6 +1190,7 @@ class AppContainer(containers.DeclarativeContainer):
         api_key_repo=workspace_api_key_repo,
         http_client=http_client,
         audit_repo=workspace_audit_repo,
+        oauth_service=mcp_oauth_service,
         # defined further down
         on_default_role_changed=providers.Object(
             lambda workspace: container.scim_sync_service().recompute_workspace(

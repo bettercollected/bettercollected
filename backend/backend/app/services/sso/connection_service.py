@@ -37,6 +37,7 @@ from backend.app.repositories.postgres.identity import (
     PostgresWorkspaceRepository,
     PostgresWorkspaceUserRepository,
 )
+from backend.app.schemas.mcp_oauth import REVOKED_SSO_REQUIRED
 from backend.app.schemas.sso_connection import (
     SsoConnectionDocument,
     SsoConnectionStatus,
@@ -336,9 +337,13 @@ class SsoConnectionService:
         api_key_repo=None,
         http_client=None,
         audit_repo=None,
+        oauth_service=None,
     ):
         # the workspace's audit log (ids and enum values only)
         self._audit_repo = audit_repo
+        # the MCP server's OAuth connections (services/mcp_oauth): checked
+        # against the requirement at consent, so switching it on ends them
+        self._oauth = oauth_service
         # the workspace's API keys, shown for review (docs/sso.md)
         self._api_keys = api_key_repo
         self._http_client = http_client
@@ -1040,6 +1045,8 @@ class SsoConnectionService:
                 user.id,
                 sorted(k for k in fields if k != "updated_at"),
             )
+        if switching_on and self._oauth is not None:
+            await self._oauth.revoke_workspaces([workspace_id], REVOKED_SSO_REQUIRED)
         if "sso_default_role" in fields and self._on_default_role_changed:
             await self._on_default_role_changed(workspace)
         revoked = None

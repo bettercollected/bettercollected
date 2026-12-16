@@ -75,6 +75,7 @@ from backend.app.services.idempotency import (
 )
 from backend.app.services.image_urls import first_party_image_url
 from backend.app.services.workspace_form_service import WorkspaceFormService
+from backend.app.services.machine_methods import is_machine
 from common.settings.loader import live
 
 NOT_PROMOTABLE_CODE = "form_not_promotable"
@@ -238,7 +239,7 @@ class FormPromotionService:
         """Promotion is a signed-in person's action: an API key's acting user has
         neither side's key semantics (a listed key cannot create, a key works in
         its own workspace only). Keys promote with the CLI, one key per side."""
-        if getattr(user, "auth_method", None) == "api_key":
+        if is_machine(user):
             raise HTTPException(
                 status_code=HTTPStatus.FORBIDDEN,
                 content={

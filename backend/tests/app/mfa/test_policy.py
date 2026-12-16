@@ -64,6 +64,10 @@ async def test_api_keys_and_this_workspaces_sso_sessions_are_not_covered(
     await require_totp(workspace)
     key = await member(workspace, "api-key:ci", auth_method="api_key")
     assert (await probe(client, workspace, key)).status_code == 200
+    # an OAuth token of the MCP server is a machine credential too: the policy
+    # was checked when it was granted (services/mcp_oauth)
+    token = await member(workspace, "oauth:client", auth_method="oauth")
+    assert (await probe(client, workspace, token)).status_code == 200
     sso = await member(
         workspace, "s@example.org", auth_method="sso", sso_workspace_id=str(workspace.id)
     )

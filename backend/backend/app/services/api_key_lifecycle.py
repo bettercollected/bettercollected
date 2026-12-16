@@ -23,11 +23,20 @@ never a key's name, prefix or token).
   the entry is best effort (logged by id when it cannot be stored). Holding a
   deprovisioning or an erasure back because the log is down would leave the
   person's access in place, the worse direction.
+
+The person's OAuth connections of the MCP server (``services/mcp_oauth``) go
+the same way, in every path: they act as the person too. A connection is
+already refused on its next call once the membership is gone (its rights are
+checked per call), so revoking it here is what keeps "Connected apps" honest
+and an invited-again person from getting it back. It never holds the removal
+back: a failure is logged and the per-call check still refuses the token.
 """
 
 from __future__ import annotations
 
 from typing import Iterable, List, Set, Tuple
+
+from loguru import logger
 
 from backend.app.repositories.postgres.identity import (
     PostgresWorkspaceAPIKeyRepository,
@@ -35,6 +44,11 @@ from backend.app.repositories.postgres.identity import (
 from backend.app.schemas.workspace_audit_event import (
     API_KEY_REVOKED,
     REVOKED_ACCOUNT_DELETED,
+)
+from backend.app.schemas.mcp_oauth import (
+    REVOKED_ACCOUNT_DELETED as GRANT_ACCOUNT_DELETED,
+    REVOKED_MEMBER_REMOVED as GRANT_MEMBER_REMOVED,
+    REVOKED_WORKSPACE_DELETED as GRANT_WORKSPACE_DELETED,
 )
 from backend.app.services.form_access import audit
 
@@ -52,9 +66,35 @@ class SystemActor:
 
 
 class ApiKeyLifecycle:
-    def __init__(self, api_key_repo: PostgresWorkspaceAPIKeyRepository, audit_repo):
+    def __init__(
+        self,
+        api_key_repo: PostgresWorkspaceAPIKeyRepository,
+        audit_repo,
+        oauth_service=None,
+    ):
         self._keys = api_key_repo
         self._audit = audit_repo
+        # services/mcp_oauth (None in tests that build this by hand)
+        self._oauth = oauth_service
+
+    async def _revoke_grants(self, what: str, call) -> int:
+        """Revoke OAuth connections; never raises (see the module notes)."""
+        if self._oauth is None:
+            return 0
+        try:
+            return len(await call(self._oauth))
+        except Exception:  # noqa: BLE001
+            logger.exception("mcp-oauth: revoking the grants of {} failed", what)
+            return 0
+
+    async def revoke_member_grants(self, workspace_id, user_id) -> int:
+        """After a member removal: their OAuth connections in this workspace."""
+        return await self._revoke_grants(
+            f"member {user_id} of {workspace_id}",
+            lambda oauth: oauth.revoke_member(
+                workspace_id, user_id, GRANT_MEMBER_REMOVED
+            ),
+        )
 
     async def _record(self, key_id, workspace_id, actor, user_id, reason, refuse):
         write = audit.record_or_refuse if refuse else audit.record
@@ -102,7 +142,9 @@ class ApiKeyLifecycle:
         each first. Returns how many were revoked."""
         for key_id, _ws in await self._keys.live_created_by(user_id, workspace_id):
             await self._record(key_id, workspace_id, actor, user_id, reason, False)
-        return len(await self._keys.revoke_created_by(user_id, workspace_id))
+        revoked = len(await self._keys.revoke_created_by(user_id, workspace_id))
+        await self.revoke_member_grants(workspace_id, user_id)
+        return revoked
 
     # -- an account deletion ---------------------------------------------------
     async def revoke_account_keys(
@@ -125,11 +167,23 @@ class ApiKeyLifecycle:
                     REVOKED_ACCOUNT_DELETED,
                     False,
                 )
-        return len(await self._keys.revoke_created_by(user_id))
+        revoked = len(await self._keys.revoke_created_by(user_id))
+        await self._revoke_grants(
+            f"account {user_id}", lambda oauth: oauth.revoke_account(user_id)
+        )
+        return revoked
 
     # -- a workspace deletion ---------------------------------------------------
     async def revoke_workspace_keys(self, workspace_ids: Iterable) -> int:
         """Revoke every live key of these workspaces, whoever made it (the
         workspaces are being deleted). No entry: nothing would read the log of
         a workspace that is gone. Returns how many were revoked."""
-        return await self._keys.revoke_in_workspaces(list(workspace_ids))
+        workspace_ids = list(workspace_ids)
+        revoked = await self._keys.revoke_in_workspaces(workspace_ids)
+        await self._revoke_grants(
+            f"workspaces {workspace_ids}",
+            lambda oauth: oauth.revoke_workspaces(
+                workspace_ids, GRANT_WORKSPACE_DELETED
+            ),
+        )
+        return revoked

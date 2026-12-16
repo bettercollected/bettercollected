@@ -70,6 +70,14 @@ from backend.app.schemas.workspace_audit_event import (
 )
 from backend.app.services.domains.names import display_domain, domain_of
 from backend.app.services.internal_auth import auth_service_headers
+
+# The sign-in methods of machine credentials: an API key's acting user
+# (``api_access.acting_user``) and an OAuth token's (``services/mcp_oauth``).
+from backend.app.services.machine_methods import (  # noqa: F401 (re-exported)
+    API_KEY_METHOD,
+    OAUTH_METHOD,
+    is_machine_method,
+)
 from backend.app.services.request_context import current_request, method_and_template
 from backend.app.services.session_service import (
     OTP_METHOD,
@@ -80,9 +88,6 @@ from backend.app.services.workspace_domain_service import WorkspaceDomainService
 from backend.config import settings
 
 SSO_REQUIRED = "sso_required"
-
-# The sign-in method of an API key's acting user (``api_access.acting_user``).
-API_KEY_METHOD = "api_key"
 
 # How long a workspace's answer to "does this address's domain require SSO
 # here" (a verified domain claim plus an enabled connection) is reused by the
@@ -164,7 +169,7 @@ def session_exempt(
     keys (machine credentials), respondent-scoped sessions, and an owner's
     email-code session (break-glass). Used by the refresh, the selection
     screen and the per-request check, so they cannot drift."""
-    if method == API_KEY_METHOD or scope == RESPONDENT_SCOPE:
+    if is_machine_method(method) or scope == RESPONDENT_SCOPE:
         return True
     if sso_session_meets(
         method,

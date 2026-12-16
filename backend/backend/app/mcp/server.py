@@ -2,8 +2,10 @@
 
 Transport: stateless streamable-HTTP, mounted at /mcp on the main FastAPI
 app. Auth: workspace-scoped API keys as Bearer tokens (see
-services/ai/api_keys.py); a pure-ASGI middleware resolves the key into a
-contextvar the tools read. Every call lands in the MCP audit log.
+services/ai/api_keys.py) and, while ``MCP_OAUTH_ENABLED`` is on, OAuth access
+tokens (services/mcp_oauth), which act as an API key of the person who granted
+them; a pure-ASGI middleware resolves the caller into a contextvar the tools
+read. Every call lands in the MCP audit log.
 
 Tools deliberately reuse the same services/pipelines as the product —
 ``update_form`` goes through the exact ops engine the builder chat uses.
@@ -26,6 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.exceptions import HTTPException
+from backend.app.middlewares.redirects import ADDED_SLASH
 from backend.app.models.dtos.request_dtos import AI_PROMPT_MAX_LENGTH, CreateFormWithAI
 from backend.app.models.dtos.response_dtos import StandardFormCamelModel
 from backend.app.repositories.response_scope import response_scope
@@ -41,6 +44,7 @@ from backend.app.services.api_access import (
     SCOPE_PERMISSIONS,
     acting_user,
     audit_key_call,
+    key_actor,
     key_may_use_form,
     require_key_may_create,
     require_key_on_form,
@@ -50,6 +54,13 @@ from backend.app.services.api_access import (
 from backend.app.services.ai.chat import persist_ops_to_form
 from backend.app.services.ai.ops import applied, parse_ops, too_many_ops
 from backend.app.services.ai.profile import AIProfileService
+from backend.app.services.mcp_oauth.key import OFFLINE_ACCESS
+from backend.app.services.mcp_oauth.service import (
+    ACCESS_PREFIX,
+    TOOL_SCOPES,
+    configured_resource,
+    oauth_enabled,
+)
 from backend.app.services.form_spec.checks import check_spec_document
 from backend.app.services.form_spec.service import (
     DOCUMENT_TOO_LARGE,
@@ -685,7 +696,8 @@ async def list_responses(form_id: str, limit: int = 20) -> str:
     items, _ = await list_response_summaries(key.workspace_id, form_id, limit)
     # the export audit too (who: this key; how many; never an answer)
     await _c().response_export_service().audit_key_read(
-        key.workspace_id, form_id, str(key.id), "mcp", len(items)
+        key.workspace_id, form_id, str(key.id), "mcp", len(items),
+        actor_id=key_actor(key),
     )
     await _audit("list_responses", True, f"{form_id}: {len(items)}")
     return json.dumps(items)
@@ -707,7 +719,8 @@ async def get_response(response_id: str) -> str:
     if detail is None:
         raise ValueError("Response not found in this workspace.")
     await _c().response_export_service().audit_key_read(
-        key.workspace_id, str(detail["formId"]), str(key.id), "mcp", 1
+        key.workspace_id, str(detail["formId"]), str(key.id), "mcp", 1,
+        actor_id=key_actor(key),
     )
     await _audit("get_response", True, response_id)
     return json.dumps(detail)
@@ -754,8 +767,43 @@ async def get_ai_profile() -> str:
     )
 
 
+def www_authenticate(token_given: bool, added_slash: bool) -> Optional[str]:
+    """The 401's ``WWW-Authenticate`` while OAuth sign-in is on (RFC 9728 §5.1,
+    the MCP authorization spec): where the protected resource metadata is, and
+    the scopes to ask for. None while it is off, or without a resource URL."""
+    resource = configured_resource() if oauth_enabled() else None
+    if resource is None:
+        return None
+    # https://<host>/api/v1/mcp/ -> https://<host>/api/v1
+    api_root = resource.rstrip("/").rsplit("/", 1)[0]
+    metadata = f"{api_root}/.well-known/oauth-protected-resource"
+    if added_slash:
+        # the client called .../mcp: the metadata naming that URL (§3.3)
+        metadata += "?form=bare"
+    value = (
+        f'Bearer resource_metadata="{metadata}", '
+        f'scope="{" ".join(TOOL_SCOPES + (OFFLINE_ACCESS,))}"'
+    )
+    if token_given:
+        value += ', error="invalid_token"'
+    return value
+
+
+async def _authenticate(token: str) -> Optional[WorkspaceAPIKeyDocument]:
+    """The caller of a Bearer token: a workspace API key, or an OAuth access
+    token (``bco_…``) while ``MCP_OAUTH_ENABLED`` is on (services/mcp_oauth),
+    which acts as an API key of the person who granted it."""
+    if token.startswith(ACCESS_PREFIX):
+        return await _c().mcp_oauth_service().authenticate(token)
+    try:
+        return await APIKeyService.authenticate(token)
+    except HTTPException:
+        return None
+
+
 class MCPAuthMiddleware:
-    """Bearer API key → contextvar; anything else is a clean 401."""
+    """Bearer API key or OAuth token → contextvar; anything else is a clean
+    401 (with the OAuth discovery header while OAuth sign-in is on)."""
 
     def __init__(self, app):
         self.app = app
@@ -766,20 +814,26 @@ class MCPAuthMiddleware:
         headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         auth = headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        try:
-            key = await APIKeyService.authenticate(token)
-        except HTTPException:
-            body = json.dumps(
-                {"error": "Provide a valid workspace API key as a Bearer token."}
-            ).encode()
+        key = await _authenticate(token) if token else None
+        if key is None:
+            challenge = www_authenticate(bool(token), bool(scope.get(ADDED_SLASH)))
+            message = (
+                "Sign in, or provide a valid workspace API key as a Bearer token."
+                if challenge
+                else "Provide a valid workspace API key as a Bearer token."
+            )
+            body = json.dumps({"error": message}).encode()
+            response_headers = [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ]
+            if challenge:
+                response_headers.append((b"www-authenticate", challenge.encode()))
             await send(
                 {
                     "type": "http.response.start",
                     "status": 401,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"content-length", str(len(body)).encode()),
-                    ],
+                    "headers": response_headers,
                 }
             )
             await send({"type": "http.response.body", "body": body})

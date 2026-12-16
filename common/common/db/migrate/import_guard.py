@@ -103,6 +103,12 @@ NOT_IMPORTED_TABLES = (
     "scim_group_team_links",
     # new in 5.0: the daily counts of the automatic spam check
     "captcha_daily_counts",
+    # the clients, requests, grants, codes and tokens of the MCP server's OAuth sign-in
+    "oauth_clients",
+    "oauth_requests",
+    "oauth_grants",
+    "oauth_codes",
+    "oauth_tokens",
 )
 
 

@@ -108,7 +108,7 @@ def test_upgrade_adds_the_columns_and_indexes_and_downgrade_removes_them(scratch
     command.upgrade(config, "0038")
     assert _columns(scratch_url) == COLUMNS
     assert _indexes(scratch_url) == INDEXES
-    # exactly what the models declare, but for what 0039, 0040 and 0041 add
+    # exactly what the models declare, but for what 0039, 0040, 0041 and 0042 add
     assert [
         d
         for d in asyncio.run(_diff(scratch_url))
@@ -116,6 +116,7 @@ def test_upgrade_adds_the_columns_and_indexes_and_downgrade_removes_them(scratch
         and "scim_users" not in repr(d)
         and "form_report_views" not in repr(d)
         and "captcha_daily_counts" not in repr(d)
+        and "oauth_" not in repr(d)
     ] == []
     # the existing row has them filled, the indexes see it
     assert _run(
@@ -146,6 +147,7 @@ def test_upgrade_adds_the_columns_and_indexes_and_downgrade_removes_them(scratch
         and "scim_users" not in repr(d)
         and "form_report_views" not in repr(d)
         and "captcha_daily_counts" not in repr(d)
+        and "oauth_" not in repr(d)
     ] == []
 
 

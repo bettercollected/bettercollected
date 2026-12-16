@@ -48,7 +48,8 @@ def test_upgrade_adds_the_table_and_downgrade_removes_only_it(scratch_url):
 
     command.upgrade(config, "0041")
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == [TABLE]
-    assert asyncio.run(_diff(scratch_url)) == []  # exactly what the models declare
+    # exactly what the models declare, but for what 0042 adds (the MCP OAuth tables)
+    assert [d for d in asyncio.run(_diff(scratch_url)) if "oauth_" not in repr(d)] == []
 
     # the spine columns are read from the document
     _run(scratch_url, _count(C1))

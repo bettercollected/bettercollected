@@ -61,11 +61,13 @@ def test_upgrade_adds_the_table_and_column_and_downgrade_removes_only_them(scrat
 
     command.upgrade(config, "0039")
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == [TABLE]
-    # exactly what the models declare, but for what 0040 and 0041 add (the saved report views, the spam check's counts)
+    # exactly what the models declare, but for what 0040, 0041 and 0042 add (the saved report views, the spam check's counts, the MCP OAuth tables)
     assert [
         d
         for d in asyncio.run(_diff(scratch_url))
-        if "form_report_views" not in repr(d) and "captcha_daily_counts" not in repr(d)
+        if "form_report_views" not in repr(d)
+        and "captcha_daily_counts" not in repr(d)
+        and "oauth_" not in repr(d)
     ] == []
     assert _run(scratch_url, "SELECT user_id FROM app.scim_users") == [("account-1",)]
 

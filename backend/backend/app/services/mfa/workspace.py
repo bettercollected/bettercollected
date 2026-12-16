@@ -33,6 +33,7 @@ from fastapi_camelcase import CamelModel
 
 from backend.app.exceptions import HTTPException
 from backend.app.models.enum.permission import Permission
+from backend.app.schemas.mcp_oauth import REVOKED_MFA_REQUIRED
 from backend.app.schemas.workspace_audit_event import (
     NO_WORKSPACE,
     TOTP_POLICY_CHANGED,
@@ -138,6 +139,7 @@ class WorkspaceTotpService:
         http_client,
         audit_repo=None,
         notifier=None,
+        oauth_service=None,
     ):
         self._workspaces = workspace_repo
         self._members = workspace_user_repo
@@ -148,6 +150,10 @@ class WorkspaceTotpService:
         self._http_client = http_client
         self._audit = audit_repo
         self._notifier = notifier
+        # the MCP server's OAuth connections (services/mcp_oauth): they were
+        # checked against the policy when they were granted, so requiring a
+        # second factor ends the existing ones
+        self._oauth = oauth_service
 
     # -- the setting -----------------------------------------------------------
     async def overview(self, workspace_id: RecordId, user) -> TotpPolicyDto:
@@ -199,6 +205,8 @@ class WorkspaceTotpService:
             await self._record(
                 TOTP_POLICY_CHANGED, workspace.id, user.id, user.sid, required=required
             )
+            if required and self._oauth is not None:
+                await self._oauth.revoke_workspaces([workspace.id], REVOKED_MFA_REQUIRED)
             log.info(
                 "second-factor policy of workspace %s set to %s by %s",
                 workspace.id,

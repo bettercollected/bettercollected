@@ -243,6 +243,21 @@ async def totp_pending_purge(timestamp: int) -> str:
     return f"{deleted} deleted"
 
 
+@app.periodic(cron="41 3 * * *", periodic_id="mcp_oauth_purge")
+@app.task(
+    name="mcp_oauth_purge",
+    queue=DEFAULT_QUEUE,
+    queueing_lock="mcp_oauth_purge",
+)
+async def mcp_oauth_purge(timestamp: int) -> str:
+    """Daily: delete the MCP server's expired OAuth tokens, codes and requests,
+    and connections that ended 90 days ago (services/mcp_oauth). Counts only.
+    Runs whatever MCP_OAUTH_ENABLED says: switching it off leaves nothing
+    behind."""
+    deleted = await _container().mcp_oauth_service().purge()
+    return f"{deleted} deleted"
+
+
 DOMAIN_RECHECK_BATCH = 100
 DOMAIN_RECHECK_MAX_BATCHES = 20
 

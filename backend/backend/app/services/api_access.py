@@ -41,6 +41,8 @@ from backend.app.services.api_key_roles.model import (
     row_ceiling,
 )
 from backend.app.services.form_access.mode import form_access_enabled
+from backend.app.services.machine_methods import OAUTH_METHOD
+from backend.app.services.mcp_oauth.key import is_oauth_key
 from backend.app.services.form_access.model import FormPermissions
 from backend.app.services.request_context import current_request
 
@@ -98,13 +100,32 @@ def acting_user(key: WorkspaceAPIKeyDocument, *, with_ceiling: bool = True) -> U
     # auth_method "api_key": a machine credential, which the workspace's
     # single sign-on requirement does not cover (services/sso/policy.py)
     ceiling = _ceiling(key) if with_ceiling else None
+    key_ceiling = None if ceiling is None else frozenset(p.value for p in ceiling)
+    if is_oauth_key(key):
+        # an OAuth access token of the MCP server (services/mcp_oauth): the
+        # person who granted it, a machine credential like a key
+        return User(
+            id=key.created_by,
+            sub=f"oauth:{key.client_id}",
+            roles=["FORM_CREATOR"],
+            auth_method=OAUTH_METHOD,
+            key_ceiling=key_ceiling,
+        )
     return User(
         id=key.created_by,
         sub=f"api-key:{key.name}",
         roles=["FORM_CREATOR"],
         auth_method="api_key",
-        key_ceiling=None if ceiling is None else frozenset(p.value for p in ceiling),
+        key_ceiling=key_ceiling,
     )
+
+
+def key_actor(key: WorkspaceAPIKeyDocument) -> str:
+    """Who a key is in an audit entry: ``api-key:<id>``, or ``oauth-grant:<id>``
+    for an OAuth token (ids only, never a secret or a name)."""
+    if is_oauth_key(key):
+        return f"oauth-grant:{key.grant_id}"
+    return f"api-key:{key.id}"
 
 
 def _creator(key: WorkspaceAPIKeyDocument) -> User:
@@ -355,9 +376,11 @@ async def audit_key_call(
     """One audit entry per call (``mcp_audit_logs``); ids and counts only,
     never content. Never raises: auditing must not break a call."""
     try:
+        oauth = is_oauth_key(key)
         await _c().mcp_audit_log_repo().add(
             workspace_id=key.workspace_id,
-            key_id=str(key.id),
+            key_id=None if oauth else str(key.id),
+            grant_id=str(key.grant_id) if oauth else None,
             tool=tool,
             ok=ok,
             detail=detail[:300],
