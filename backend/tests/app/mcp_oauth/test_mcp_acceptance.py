@@ -215,6 +215,10 @@ async def test_an_admin_demoted_under_admins_only_loses_the_connection(
 
     refused = await _post(client, MCP_URL, pair.access_token)
     assert refused.status_code == 401
+    # a call racing the first one (it passed authentication before the grant
+    # was revoked) is refused too, and the revocation audited only once
+    racing = grant_key(grant)
+    assert await container.mcp_oauth_connected_apps().admit(racing) is False
     stored = await container.mcp_oauth_repo().get_grant(str(grant.id))
     assert stored.revoked_at is not None
     assert stored.revoked_reason == REVOKED_APPS_RESTRICTED

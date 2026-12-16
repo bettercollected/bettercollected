@@ -134,7 +134,10 @@ class McpOAuthConnectedApps:
         return grant
 
     async def _revoke(self, grant: OAuthGrantDocument, reason: str, user) -> None:
-        await self._tokens.revoke_grant(grant, reason)
+        # audited once: parallel calls after a demotion, or a double-clicked
+        # revoke, find the grant already revoked
+        if not await self._tokens.revoke_grant(grant, reason):
+            return
         await audit.record(
             self._audit,
             OAUTH_APP_REVOKED,
