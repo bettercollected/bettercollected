@@ -235,6 +235,15 @@ fails, then revokes again after it is stored, so a consent that ran in between
 cannot keep a grant the new rule ends. The change is in the workspace audit
 log (`ai_apps_policy_changed`).
 
+**The rule is also applied on every MCP call.** A person can stop being an
+admin in many ways (the members page, SCIM group roles, the SSO default role,
+a custom role edited), and none of them changes the rule, so the sweeps above
+don't see it. So each call with a token checks the rule: under `off`, or under
+`admins` for a person without `security.manage`, the call is refused with a 401
+and the grant revoked (`apps_off` or `apps_restricted`, audited as a system
+action naming the person). The sweeps remain, so connections end at once when
+the rule changes.
+
 **The decision re-checks after granting.** Between the page and the decision,
 or during it, an admin may switch on SSO, MFA or a stricter `ai_apps`. The
 decision checks the person's eligibility again once the grant is stored and,
