@@ -1,8 +1,10 @@
 # Design: OAuth sign-in for the MCP server, and the ChatGPT plugin
 
 Status: **reviewed, open questions decided** ([Decisions](#decisions)). Rollout
-PR 1 (the token store and MCP acceptance, behind `MCP_OAUTH_ENABLED`) is built;
-the rest is not.
+PR 1 (the token store and MCP acceptance) and PR 2 (the authorization server)
+are built, behind `MCP_OAUTH_ENABLED`; the consent page (PR 3) and the rest are
+not. Until PR 3, `/authorize` sends the browser to a consent page that does not
+exist yet, so no grant can be made.
 
 ## Why
 
@@ -145,8 +147,15 @@ host reaches the backend; every other path reaches the webapp. So:
   clients also try) are rewritten by the webapp (`next.config.js`, next to the
   existing `.well-known/custom-domain-*` rewrites) to the backend.
 - The backend also answers the path-append form
-  `/api/v1/oauth/.well-known/oauth-authorization-server`, which needs no
-  rewrite.
+  `/api/v1/oauth/.well-known/oauth-authorization-server` (and
+  `…/openid-configuration`), which needs no rewrite.
+- The webapp relays the documents through a route handler
+  (`src/app/api/oauth-metadata/[document]/route.ts`), which passes nothing of
+  the request on. Next.js redirects a path with a trailing slash to the one
+  without before any rewrite, so the path-insertion URL of the slash form
+  (`/.well-known/oauth-protected-resource/api/v1/mcp/`) ends up at the
+  slash-less form's document. Clients that follow the 401's
+  `resource_metadata` (ChatGPT, Claude) never use it.
 
 ## Clients
 
@@ -158,8 +167,13 @@ host reaches the backend; every other path reaches the webapp. So:
   `Cache-Control` max-age, at most a day. Its `redirect_uris` and `client_name` are
   used; the document's `client_id` must equal its URL.
 - **DCR** for clients without CIMD. Registrations are stored with a generated
-  `client_id`, public (no secret), and pruned when unused for 90 days. `/register`
-  is rate-limited per IP.
+  `client_id` (`bcc_…`), public (no secret), and pruned when unused for 90 days.
+  `/register` is rate-limited per IP (20 an hour) and overall (500 an hour).
+  A registration that leaves out `token_endpoint_auth_method` is registered as
+  a public client, and the response says so.
+- A CIMD document that cannot be fetched again once its cache ends refuses the
+  client; a stale copy is never used. The fetch follows no redirects, and the
+  document must not carry a `client_secret`.
 - A client is shown on the consent screen by name **and by the host of its
   redirect URI**, since anyone can register any name. DCR clients and loopback
   redirects (a local program such as Claude Code) are marked "registered by the

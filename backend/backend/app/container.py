@@ -138,6 +138,10 @@ from backend.app.services.image_service import ImageService
 from backend.app.services.ai.api_keys import APIKeyService
 from backend.app.services.api_key_lifecycle import ApiKeyLifecycle
 from backend.app.repositories.postgres.mcp_oauth import PostgresMcpOAuthRepository
+from backend.app.services.mcp_oauth.authorization_server import (
+    McpOAuthAuthorizationServer,
+)
+from backend.app.services.mcp_oauth.clients import McpOAuthClients
 from backend.app.services.mcp_oauth.service import McpOAuthService
 from backend.app.services.ai.chat import FormAIChatService
 from backend.app.services.ai.proposals import FormAIProposalService
@@ -413,6 +417,15 @@ class AppContainer(containers.DeclarativeContainer):
     )
     mcp_oauth_service: McpOAuthService = providers.Singleton(
         McpOAuthService, repo=mcp_oauth_repo
+    )
+    mcp_oauth_clients: McpOAuthClients = providers.Singleton(
+        McpOAuthClients, repo=mcp_oauth_repo
+    )
+    mcp_oauth_authorization_server: McpOAuthAuthorizationServer = providers.Singleton(
+        McpOAuthAuthorizationServer,
+        repo=mcp_oauth_repo,
+        tokens=mcp_oauth_service,
+        clients=mcp_oauth_clients,
     )
     ai_preference_memory_repo: PostgresAIPreferenceMemoryRepository = providers.Singleton(
         PostgresAIPreferenceMemoryRepository, pg_sessionmaker

@@ -251,10 +251,11 @@ async def totp_pending_purge(timestamp: int) -> str:
 )
 async def mcp_oauth_purge(timestamp: int) -> str:
     """Daily: delete the MCP server's expired OAuth tokens, codes and requests,
-    and connections that ended 90 days ago (services/mcp_oauth). Counts only.
-    Runs whatever MCP_OAUTH_ENABLED says: switching it off leaves nothing
-    behind."""
+    connections that ended 90 days ago, registered clients unused for 90 days
+    and stale client metadata (services/mcp_oauth). Counts only. Runs whatever
+    MCP_OAUTH_ENABLED says: switching it off leaves nothing behind."""
     deleted = await _container().mcp_oauth_service().purge()
+    deleted += await _container().mcp_oauth_clients().purge()
     return f"{deleted} deleted"
 
 

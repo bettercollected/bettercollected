@@ -860,6 +860,10 @@ ENV_ONLY_INVENTORY: Tuple[SettingSpec, ...] = (
     _int("MCP_OAUTH_REFRESH_GRACE_SECONDS", "security", (BACKEND,), 10, 0, 60,
          "Seconds in which a client that retries a refresh gets the same new tokens instead "
          "of the connection being revoked (0 = off).", tier=T5),
+    _text("MCP_OAUTH_REDIRECT_HOSTS", "security", (BACKEND,),
+          "Comma-separated https hosts an MCP OAuth client may redirect to, besides loopback "
+          "(any port). Matched exactly, no wildcard.",
+          default="chatgpt.com,claude.ai", tier=T5),
     # Held in the environment while the feature is built up, like FORM_ACCESS_ENABLED.
     _bool("FORM_PROMOTION_ENABLED", "features", (BACKEND,), False,
           "Copy a form's structure to another workspace as a draft (promotion between "

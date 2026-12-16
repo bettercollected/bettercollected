@@ -22,6 +22,11 @@ const nextConfig = {
         return [
             { source: '/.well-known/custom-domain-workspace', destination: '/api/custom-domain/workspace' },
             { source: '/.well-known/custom-domain-origin-verification', destination: '/api/custom-domain/origin-verification' },
+            // the MCP server's OAuth discovery documents at the addresses clients derive
+            // from its URL; only /api/v1/* reaches the backend (docs/mcp-oauth-design.md)
+            { source: '/.well-known/oauth-protected-resource/api/v1/mcp', destination: '/api/oauth-metadata/protected-resource' },
+            { source: '/.well-known/oauth-authorization-server/api/v1/oauth', destination: '/api/oauth-metadata/authorization-server' },
+            { source: '/.well-known/openid-configuration/api/v1/oauth', destination: '/api/oauth-metadata/authorization-server' },
             // the unpinned address of the embed script is the current version (docs/embed.md)
             { source: '/embed.js', destination: '/embed/v1.js' }
         ];

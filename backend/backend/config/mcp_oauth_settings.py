@@ -27,5 +27,7 @@ class McpOAuthSettings(BaseSettings):
     REFRESH_TTL_DAYS: int = 30
     REFRESH_MAX_DAYS: int = 90
     REFRESH_GRACE_SECONDS: int = 10
+    # https hosts a client may redirect to besides loopback, matched exactly
+    REDIRECT_HOSTS: str = "chatgpt.com,claude.ai"
 
     model_config = SettingsConfigDict(env_prefix="MCP_OAUTH_")
