@@ -4,13 +4,15 @@ import { redirect, unstable_rethrow } from 'next/navigation';
 import environments from '@app/configs/environments';
 import { isConsentPath } from '@app/lib/mcp-oauth';
 import { getWorkspaceSelection } from '@app/lib/server/api';
-import { dashboardSignInUrl, deployBasePath } from '@app/lib/sign-in-destination';
+import { afterSignInUrl, dashboardSignInUrl, deployBasePath } from '@app/lib/sign-in-destination';
 import { SELECT_WORKSPACE_PATH, postSignInDestination } from '@app/lib/workspace-selection';
 import { SERVER_PATH_ORIGIN, isSameSitePath } from '@app/utils/same-site-path';
 
 import LoginView from '../_components/login-view';
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ redirect_to?: string | string[]; type?: string; workspace_id?: string }> }) {
+const first = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ redirect_to?: string | string[]; type?: string | string[]; workspace_id?: string }> }) {
     const headerList = await headers();
     const host = headerList.get('x-forwarded-host') || headerList.get('host') || '';
 
@@ -20,9 +22,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     const cookieHeader = `${authCookie ? `Authorization=${authCookie.value};` : ''}${refreshCookie ? `RefreshToken=${refreshCookie.value};` : ''}`;
 
     // where the sign-in started: a path of this app only, never an address elsewhere
-    const { redirect_to } = await searchParams;
-    const requested = Array.isArray(redirect_to) ? redirect_to[0] : redirect_to;
+    const { redirect_to, type } = await searchParams;
+    const requested = first(redirect_to);
     const target = isSameSitePath(requested, SERVER_PATH_ORIGIN) ? requested : undefined;
+    // a portal's "Verify email": the creators' dashboard is no place for this session
+    const responder = first(type) === 'responder';
+    const basePath = deployBasePath();
 
     try {
         const userStatus = await fetch(`${environments.INTERNAL_DOCKER_API_ENDPOINT_HOST}/auth/status`, {
@@ -45,9 +50,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             }
             if (target) redirect(target);
             // The form host has no page of its own for someone signed in: the
-            // dashboard's sign-in page sends them to their workspace. Elsewhere
-            // (a custom domain) the sign-in form stays, as it always has.
-            const dashboard = host === environments.FORM_DOMAIN ? dashboardSignInUrl(environments.HTTP_SCHEME, environments.DASHBOARD_DOMAIN, undefined, deployBasePath()) : null;
+            // dashboard's sign-in page sends a creator to their workspace.
+            // Elsewhere (a custom domain), and for a respondent, the sign-in
+            // form stays, as it always has.
+            const dashboard = host === environments.FORM_DOMAIN && !responder ? dashboardSignInUrl(environments.HTTP_SCHEME, environments.DASHBOARD_DOMAIN, undefined, basePath) : null;
             if (dashboard) redirect(dashboard);
         }
     } catch (e) {
@@ -56,5 +62,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         console.error('Error during server-side auth check:', e);
     }
 
-    return <LoginView onSignInPage />;
+    // Once signed in, the code form goes here instead of reloading this page, whose
+    // server may not see the session (lib/sign-in-destination).
+    const next = afterSignInUrl({
+        host,
+        dashboardDomain: environments.DASHBOARD_DOMAIN,
+        formDomain: environments.FORM_DOMAIN,
+        httpScheme: environments.HTTP_SCHEME,
+        basePath,
+        responder,
+        redirectTo: target
+    });
+    return <LoginView afterSignInUrl={next ?? undefined} />;
 }

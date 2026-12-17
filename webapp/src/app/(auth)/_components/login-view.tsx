@@ -29,8 +29,8 @@ import OtpEmailForm from './otp-email-form';
  * responder (`?type=responder`, a portal's "Verify email") keeps the pitch
  * panel and paper mist: that page belongs to a workspace's responders, not to the app.
  */
-/** `onSignInPage`: rendered by the sign-in page itself (not an invitation), which goes on once signed in (otp-code-form). */
-export default function LoginView({ onSignInPage = false }: { onSignInPage?: boolean } = {}) {
+/** `afterSignInUrl`: where the sign-in page itself (not an invitation) goes once signed in instead of reloading; its server decides (lib/sign-in-destination). */
+export default function LoginView({ afterSignInUrl }: { afterSignInUrl?: string } = {}) {
     const { t } = useTranslation();
     const searchParams = useSearchParams();
     const isSignup = searchParams?.get('isSignup') === 'true';
@@ -86,7 +86,7 @@ export default function LoginView({ onSignInPage = false }: { onSignInPage?: boo
                             ) : !email ? (
                                 <OtpEmailForm setEmail={setEmail} isSignup={isSignup} card />
                             ) : (
-                                <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} onSignInPage={onSignInPage} card />
+                                <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} afterSignInUrl={afterSignInUrl} card />
                             )}
                         </div>
                     </section>
@@ -119,7 +119,7 @@ export default function LoginView({ onSignInPage = false }: { onSignInPage?: boo
                         ) : !email ? (
                             <OtpEmailForm setEmail={setEmail} isSignup={isSignup} />
                         ) : (
-                            <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} onSignInPage={onSignInPage} />
+                            <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} afterSignInUrl={afterSignInUrl} />
                         )}
                     </div>
 

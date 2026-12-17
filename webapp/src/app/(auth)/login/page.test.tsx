@@ -1,4 +1,6 @@
 // @vitest-environment node
+import type { ReactElement } from 'react';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, nextOutcome } from '@app/test/next-outcome';
@@ -14,7 +16,10 @@ vi.mock('../_components/login-view', () => ({ default: () => 'login-view' }));
 
 const { default: LoginPage } = await import('./page');
 
-const signIn = (redirect_to?: string) => nextOutcome(() => LoginPage({ searchParams: Promise.resolve(redirect_to === undefined ? {} : { redirect_to }) }));
+const open = (params: Record<string, string | string[]> = {}) => nextOutcome(() => LoginPage({ searchParams: Promise.resolve(params) }));
+const signIn = (redirect_to?: string) => open(redirect_to === undefined ? {} : { redirect_to });
+// where the sign-in form goes once someone signs in (the prop the page hands LoginView)
+const afterSignIn = (outcome: { value?: unknown }) => (outcome.value as ReactElement<{ afterSignInUrl?: string }>).props.afterSignInUrl;
 
 describe('the sign-in page, signed in', () => {
     afterEach(() => {
@@ -117,12 +122,26 @@ describe('the sign-in page on the form host (FORM_DOMAIN)', () => {
         delete env.FORM_DOMAIN;
         delete env.HTTP_SCHEME;
         vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
         vi.restoreAllMocks();
     });
 
     it('sends someone signed in to the dashboard sign-in, not back to this form', async () => {
         signedIn();
         expect(await signIn()).toEqual({ redirect: DASHBOARD_LOGIN });
+    });
+
+    it('keeps the deploy base path in that address', async () => {
+        vi.stubEnv('BASE_DEPLOY_PATH', '/forms');
+        signedIn();
+        expect(await signIn()).toEqual({ redirect: 'https://admin.example.test/forms/login' });
+    });
+
+    it('keeps the sign-in form for a signed-in respondent without the page they came from, never the dashboard', async () => {
+        signedIn();
+        const outcome = await open({ type: 'responder', workspace_id: 'w1' });
+        expect(outcome.redirect).toBeUndefined();
+        expect(outcome.value).toBeTruthy();
     });
 
     it.each(['https://evil.example/', '//evil.example/x', '/\\evil.example', 'javascript:alert(1)', '/\t/evil.example'])('never follows %j: the dashboard sign-in instead', async (target) => {
@@ -147,5 +166,61 @@ describe('the sign-in page on the form host (FORM_DOMAIN)', () => {
         expect(outcome.redirect).toBeUndefined();
         expect(outcome.notFound).toBeUndefined();
         expect(outcome.value).toBeTruthy();
+    });
+});
+
+describe('where the sign-in form goes once someone signs in (lib/sign-in-destination)', () => {
+    const DASHBOARD_LOGIN = 'https://admin.example.test/login';
+
+    beforeEach(() => {
+        host.value = 'forms.example.test';
+        env.FORM_DOMAIN = 'forms.example.test';
+        env.HTTP_SCHEME = 'https://';
+        vi.stubGlobal('fetch', fakeApi([['/auth/status', 401, {}]]).fetch);
+    });
+    afterEach(() => {
+        delete env.FORM_DOMAIN;
+        delete env.HTTP_SCHEME;
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+    });
+
+    it('sends a creator on the form host to the dashboard sign-in, with the page they came from', async () => {
+        expect(afterSignIn(await open())).toBe(DASHBOARD_LOGIN);
+        expect(afterSignIn(await open({ redirect_to: '/acme/dashboard/forms' }))).toBe(`${DASHBOARD_LOGIN}?redirect_to=%2Facme%2Fdashboard%2Fforms`);
+    });
+
+    it('sends a respondent back to the page they came from, and reloads without one', async () => {
+        expect(afterSignIn(await open({ type: 'responder', workspace_id: 'w1', redirect_to: '/acme/forms/f1' }))).toBe('/acme/forms/f1');
+        expect(afterSignIn(await open({ type: 'responder', workspace_id: 'w1' }))).toBeUndefined();
+        expect(afterSignIn(await open({ type: 'responder', workspace_id: 'w1', redirect_to: '' }))).toBeUndefined();
+    });
+
+    it('keeps the deploy base path in both addresses', async () => {
+        vi.stubEnv('BASE_DEPLOY_PATH', '/forms');
+        expect(afterSignIn(await open())).toBe('https://admin.example.test/forms/login');
+        expect(afterSignIn(await open({ type: 'responder', redirect_to: '/acme/forms/f1' }))).toBe('/forms/acme/forms/f1');
+    });
+
+    it.each(['https://evil.example/', '//evil.example/x', '/\\evil.example', 'javascript:alert(1)', '/\t/evil.example'])('never follows %j', async (target) => {
+        expect(afterSignIn(await open({ redirect_to: target }))).toBe(DASHBOARD_LOGIN);
+        expect(afterSignIn(await open({ type: 'responder', redirect_to: target }))).toBeUndefined();
+    });
+
+    it('reads only the first of a repeated parameter', async () => {
+        expect(afterSignIn(await open({ type: ['responder', 'creator'], redirect_to: ['/acme/forms/f1', 'https://evil.example/'] }))).toBe('/acme/forms/f1');
+        expect(afterSignIn(await open({ type: 'responder', redirect_to: ['https://evil.example/', '/acme/forms/f1'] }))).toBeUndefined();
+    });
+
+    it('reloads on the dashboard host, whose server sees the session', async () => {
+        host.value = 'admin.example.test';
+        expect(afterSignIn(await open({ redirect_to: '/acme/dashboard' }))).toBeUndefined();
+        expect(afterSignIn(await open({ type: 'responder', redirect_to: '/acme/forms/f1' }))).toBeUndefined();
+    });
+
+    it('reloads on a custom domain, except for a respondent with the page they came from', async () => {
+        host.value = 'forms.acme.example';
+        expect(afterSignIn(await open())).toBeUndefined();
+        expect(afterSignIn(await open({ type: 'responder', redirect_to: '/forms/f1' }))).toBe('/forms/f1');
     });
 });
