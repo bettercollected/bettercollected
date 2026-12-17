@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeApi, nextOutcome } from '@app/test/next-outcome';
 
@@ -8,7 +8,8 @@ vi.mock('next/headers', () => ({
     cookies: async () => ({ get: (name: string) => (name === 'Authorization' ? { name, value: 'token' } : undefined) }),
     headers: async () => new Headers({ host: host.value })
 }));
-vi.mock('@app/configs/environments', () => ({ default: { INTERNAL_DOCKER_API_ENDPOINT_HOST: 'http://api.internal/api/v1', DASHBOARD_DOMAIN: 'admin.example.test' } }));
+const env = vi.hoisted((): Record<string, string | undefined> => ({ INTERNAL_DOCKER_API_ENDPOINT_HOST: 'http://api.internal/api/v1', DASHBOARD_DOMAIN: 'admin.example.test' }));
+vi.mock('@app/configs/environments', () => ({ default: env }));
 vi.mock('../_components/login-view', () => ({ default: () => 'login-view' }));
 
 const { default: LoginPage } = await import('./page');
@@ -100,5 +101,51 @@ describe('the sign-in page, signed in', () => {
         host.value = 'admin.example.test';
         vi.stubGlobal('fetch', fakeApi([['/auth/status', 401, {}]]).fetch);
         expect((await signIn('/acme/dashboard')).value).toBeTruthy();
+    });
+});
+
+describe('the sign-in page on the form host (FORM_DOMAIN)', () => {
+    const DASHBOARD_LOGIN = 'https://admin.example.test/login';
+    const signedIn = () => vi.stubGlobal('fetch', fakeApi([['/auth/status', 200, { id: 'u1' }]]).fetch);
+
+    beforeEach(() => {
+        host.value = 'forms.example.test';
+        env.FORM_DOMAIN = 'forms.example.test';
+        env.HTTP_SCHEME = 'https://';
+    });
+    afterEach(() => {
+        delete env.FORM_DOMAIN;
+        delete env.HTTP_SCHEME;
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('sends someone signed in to the dashboard sign-in, not back to this form', async () => {
+        signedIn();
+        expect(await signIn()).toEqual({ redirect: DASHBOARD_LOGIN });
+    });
+
+    it.each(['https://evil.example/', '//evil.example/x', '/\\evil.example', 'javascript:alert(1)', '/\t/evil.example'])('never follows %j: the dashboard sign-in instead', async (target) => {
+        signedIn();
+        expect(await signIn(target)).toEqual({ redirect: DASHBOARD_LOGIN });
+    });
+
+    it('still follows a path of the app', async () => {
+        signedIn();
+        expect(await signIn('/acme/forms/f1')).toEqual({ redirect: '/acme/forms/f1' });
+    });
+
+    it('shows the sign-in form to someone signed out', async () => {
+        vi.stubGlobal('fetch', fakeApi([['/auth/status', 401, {}]]).fetch);
+        expect((await signIn()).value).toBeTruthy();
+    });
+
+    it('keeps the sign-in form on a custom domain, as before: neither a redirect nor a 404', async () => {
+        host.value = 'forms.acme.example';
+        signedIn();
+        const outcome = await signIn();
+        expect(outcome.redirect).toBeUndefined();
+        expect(outcome.notFound).toBeUndefined();
+        expect(outcome.value).toBeTruthy();
     });
 });

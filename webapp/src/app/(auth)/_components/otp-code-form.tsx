@@ -15,7 +15,8 @@ import { signInScreen } from '@app/constants/locales/signin-screen';
 import { usePostSendOtpMutation, usePostVerifyOtpMutation } from '@app/store/auth/api';
 import useRespondentLanguage from '@app/lib/hooks/use-respondent-language';
 import { browserMailLocale } from '@app/utils/mail-locale';
-import { reloadPage } from '@app/utils/browser-navigation';
+import { navigateTo, reloadPage } from '@app/utils/browser-navigation';
+import { afterSignIn } from '@app/lib/sign-in-destination';
 import { isMfaRequired } from '@app/utils/mfa';
 import { isMailProofBusy, isMailProofFailed } from '@app/utils/captcha/mail-proof';
 import { codeMailRetryAfter, codeMailUnavailableMessage, isCaptchaRefused, isCodeMailUnavailable, isRateLimited } from '@app/utils/server-answer-errors';
@@ -32,9 +33,11 @@ interface OtpCodeFormProps {
     setEmail: Dispatch<SetStateAction<string>>;
     // told when the sign-in turns out to need a second factor (true) and when the person goes back (false)
     onMfaChange?: (active: boolean) => void;
+    /** On the sign-in page itself: once signed in, go on to where the person was going (lib/sign-in-destination) instead of reloading. */
+    onSignInPage?: boolean;
 }
 
-export default function OtpCodeForm({ email, isModal, card, setEmail: setParentEmail, onMfaChange }: OtpCodeFormProps) {
+export default function OtpCodeForm({ email, isModal, card, setEmail: setParentEmail, onMfaChange, onSignInPage }: OtpCodeFormProps) {
     const { t } = useTranslation();
     const { toast } = useToast();
     const { closeModal } = useFullScreenModal();
@@ -72,9 +75,24 @@ export default function OtpCodeForm({ email, isModal, card, setEmail: setParentE
     const signedIn = () => {
         toast({ description: constants.otpVerificationSuccess });
         closeModal();
-        if (typeof window !== 'undefined') {
-            reloadPage();
-        }
+        if (typeof window === 'undefined') return;
+        // A dialog, or a page that shows the form in place (an invitation), reloads that page. The
+        // sign-in page goes on itself: reloading it showed the form again where its server does not
+        // see the session (the form host, when the session cookie is the API host's only).
+        const next =
+            onSignInPage && !isModal
+                ? afterSignIn({
+                      host: window.location.host,
+                      origin: window.location.origin,
+                      dashboardDomain: window.PUBLIC_CONFIG?.DASHBOARD_DOMAIN,
+                      formDomain: window.PUBLIC_CONFIG?.FORM_DOMAIN,
+                      httpScheme: window.PUBLIC_CONFIG?.HTTP_SCHEME,
+                      responder: searchParams?.get('type') === 'responder',
+                      redirectTo: searchParams?.get('redirect_to')
+                  })
+                : { reload: true as const };
+        if ('navigate' in next) navigateTo(next.navigate);
+        else reloadPage();
     };
 
     const handleOtpPost = async (e: React.FormEvent<HTMLFormElement>) => {

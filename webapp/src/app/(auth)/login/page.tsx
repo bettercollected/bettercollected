@@ -1,10 +1,10 @@
-import { isRedirectError } from 'next/dist/client/components/redirect-error';
 import { cookies, headers } from 'next/headers';
-import { notFound, redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 
 import environments from '@app/configs/environments';
 import { isConsentPath } from '@app/lib/mcp-oauth';
 import { getWorkspaceSelection } from '@app/lib/server/api';
+import { dashboardSignInUrl, deployBasePath } from '@app/lib/sign-in-destination';
 import { SELECT_WORKSPACE_PATH, postSignInDestination } from '@app/lib/workspace-selection';
 import { SERVER_PATH_ORIGIN, isSameSitePath } from '@app/utils/same-site-path';
 
@@ -42,17 +42,19 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
                 // can open no workspace at all (a respondent-scoped one), which the consent page would send here again
                 if (target && isConsentPath(target) && selection && selection.workspaces.length > 0) return redirect(target);
                 return redirect(selection ? postSignInDestination(selection) : SELECT_WORKSPACE_PATH);
-            } else {
-                if (target) redirect(target);
-                else notFound();
             }
+            if (target) redirect(target);
+            // The form host has no page of its own for someone signed in: the
+            // dashboard's sign-in page sends them to their workspace. Elsewhere
+            // (a custom domain) the sign-in form stays, as it always has.
+            const dashboard = host === environments.FORM_DOMAIN ? dashboardSignInUrl(environments.HTTP_SCHEME, environments.DASHBOARD_DOMAIN, undefined, deployBasePath()) : null;
+            if (dashboard) redirect(dashboard);
         }
     } catch (e) {
-        if (isRedirectError(e)) {
-            throw e;
-        }
+        // redirect() and notFound() work by throwing: never take them for a failed check
+        unstable_rethrow(e);
         console.error('Error during server-side auth check:', e);
     }
 
-    return <LoginView />;
+    return <LoginView onSignInPage />;
 }
