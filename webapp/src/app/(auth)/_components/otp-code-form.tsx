@@ -3,26 +3,25 @@
 import React, { Dispatch, SetStateAction, useEffect, useState } from 'react';
 
 import { useSearchParams } from 'next/navigation';
+
 import { useTranslation } from 'react-i18next';
 
-import { Button } from '@app/shadcn/components/ui/button';
-import { Input } from '@app/shadcn/components/ui/input';
-import { useToast } from '@app/shadcn/components/ui/use-toast';
-
+import MailProofStatus from '@app/components/captcha/mail-proof-status';
+import MfaCodeForm from '@app/components/mfa/mfa-code-form';
 import { useFullScreenModal } from '@app/components/modal-views/full-screen-modal-context';
 import { formResponderLogin } from '@app/constants/locales/form-responder-login';
 import { signInScreen } from '@app/constants/locales/signin-screen';
-import { usePostSendOtpMutation, usePostVerifyOtpMutation } from '@app/store/auth/api';
-import useRespondentLanguage from '@app/lib/hooks/use-respondent-language';
-import { browserMailLocale } from '@app/utils/mail-locale';
-import { reloadPage } from '@app/utils/browser-navigation';
-import { isMfaRequired } from '@app/utils/mfa';
-import { isMailProofBusy, isMailProofFailed } from '@app/utils/captcha/mail-proof';
-import { codeMailRetryAfter, codeMailUnavailableMessage, isCaptchaRefused, isCodeMailUnavailable, isRateLimited } from '@app/utils/server-answer-errors';
-import MailProofStatus from '@app/components/captcha/mail-proof-status';
 import { useMailProof } from '@app/lib/hooks/use-mail-proof';
-
-import MfaCodeForm from '@app/components/mfa/mfa-code-form';
+import useRespondentLanguage from '@app/lib/hooks/use-respondent-language';
+import { Button } from '@app/shadcn/components/ui/button';
+import { Input } from '@app/shadcn/components/ui/input';
+import { useToast } from '@app/shadcn/components/ui/use-toast';
+import { usePostSendOtpMutation, usePostVerifyOtpMutation } from '@app/store/auth/api';
+import { navigateTo, reloadPage } from '@app/utils/browser-navigation';
+import { isMailProofBusy, isMailProofFailed } from '@app/utils/captcha/mail-proof';
+import { browserMailLocale } from '@app/utils/mail-locale';
+import { isMfaRequired } from '@app/utils/mfa';
+import { codeMailRetryAfter, codeMailUnavailableMessage, isCaptchaRefused, isCodeMailUnavailable, isRateLimited } from '@app/utils/server-answer-errors';
 
 interface OtpCodeFormProps {
     email: string;
@@ -32,9 +31,11 @@ interface OtpCodeFormProps {
     setEmail: Dispatch<SetStateAction<string>>;
     // told when the sign-in turns out to need a second factor (true) and when the person goes back (false)
     onMfaChange?: (active: boolean) => void;
+    /** On the sign-in page itself: where to go once signed in instead of reloading, decided by its server (lib/sign-in-destination). */
+    afterSignInUrl?: string;
 }
 
-export default function OtpCodeForm({ email, isModal, card, setEmail: setParentEmail, onMfaChange }: OtpCodeFormProps) {
+export default function OtpCodeForm({ email, isModal, card, setEmail: setParentEmail, onMfaChange, afterSignInUrl }: OtpCodeFormProps) {
     const { t } = useTranslation();
     const { toast } = useToast();
     const { closeModal } = useFullScreenModal();
@@ -66,15 +67,18 @@ export default function OtpCodeForm({ email, isModal, card, setEmail: setParentE
         enterOtpCode: t(signInScreen.enterOtpCode),
         enterOtpCodePlaceholder: t(signInScreen.enterOtpCodePlaceholder),
         didnotReceiveCode: t(signInScreen.didNotReceiveCode),
-        signInButton: t(signInScreen.signInButton),
+        signInButton: t(signInScreen.signInButton)
     };
 
     const signedIn = () => {
         toast({ description: constants.otpVerificationSuccess });
         closeModal();
-        if (typeof window !== 'undefined') {
-            reloadPage();
-        }
+        if (typeof window === 'undefined') return;
+        // A dialog, or a page that shows the form in place (an invitation), reloads that page. The
+        // sign-in page names where to go instead: reloading it showed the form again where its server
+        // does not see the session (the form host, when the session cookie is the API host's only).
+        if (afterSignInUrl) navigateTo(afterSignInUrl);
+        else reloadPage();
     };
 
     const handleOtpPost = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -140,13 +144,13 @@ export default function OtpCodeForm({ email, isModal, card, setEmail: setParentE
                     {constants.enterOtpCode}
                 </label>
             ) : (
-                <p className="text-black-900 mb-1 text-base font-semibold">{constants.enterOtpCode}</p>
+                <p className="mb-1 text-base font-semibold text-black-900">{constants.enterOtpCode}</p>
             )}
             {/* Say where the code went and offer a way back — a mistyped email
                 was a dead end (the only recovery was reloading the page). */}
-            <p id={card ? 'signin-code-sent' : undefined} className="text-black-700 mb-3 text-sm">
+            <p id={card ? 'signin-code-sent' : undefined} className="mb-3 text-sm text-black-700">
                 We emailed a 6-digit code to <span className="font-medium">{email}</span>.{' '}
-                <button type="button" className="text-app-primary hover:text-app-primary-deep underline underline-offset-2" onClick={() => setParentEmail('')}>
+                <button type="button" className="text-app-primary underline underline-offset-2 hover:text-app-primary-deep" onClick={() => setParentEmail('')}>
                     Change email
                 </button>
             </p>
@@ -166,7 +170,7 @@ export default function OtpCodeForm({ email, isModal, card, setEmail: setParentE
             />
 
             <div className="mt-8 flex items-center justify-between text-base">
-                <p className="text-black-900 font-normal">{constants.didnotReceiveCode}</p>
+                <p className="font-normal text-black-900">{constants.didnotReceiveCode}</p>
                 <button
                     type="button"
                     onClick={resendOtpCode}
@@ -180,13 +184,7 @@ export default function OtpCodeForm({ email, isModal, card, setEmail: setParentE
             </div>
             <MailProofStatus waiting={proofWaiting} text={t(formResponderLogin.otpCaptchaWaitingMessage)} />
 
-            <Button
-                type="submit"
-                variant="primary"
-                isLoading={isLoading}
-                className="mt-6 w-full"
-                size="medium"
-            >
+            <Button type="submit" variant="primary" isLoading={isLoading} className="mt-6 w-full" size="medium">
                 {constants.signInButton}
             </Button>
         </form>

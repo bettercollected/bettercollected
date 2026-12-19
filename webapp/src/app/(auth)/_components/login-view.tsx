@@ -29,7 +29,8 @@ import OtpEmailForm from './otp-email-form';
  * responder (`?type=responder`, a portal's "Verify email") keeps the pitch
  * panel and paper mist: that page belongs to a workspace's responders, not to the app.
  */
-export default function LoginView() {
+/** `afterSignInUrl`: where the sign-in page itself (not an invitation) goes once signed in instead of reloading; its server decides (lib/sign-in-destination). */
+export default function LoginView({ afterSignInUrl }: { afterSignInUrl?: string } = {}) {
     const { t } = useTranslation();
     const searchParams = useSearchParams();
     const isSignup = searchParams?.get('isSignup') === 'true';
@@ -85,7 +86,7 @@ export default function LoginView() {
                             ) : !email ? (
                                 <OtpEmailForm setEmail={setEmail} isSignup={isSignup} card />
                             ) : (
-                                <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} card />
+                                <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} afterSignInUrl={afterSignInUrl} card />
                             )}
                         </div>
                     </section>
@@ -118,7 +119,7 @@ export default function LoginView() {
                         ) : !email ? (
                             <OtpEmailForm setEmail={setEmail} isSignup={isSignup} />
                         ) : (
-                            <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} />
+                            <OtpCodeForm email={email} setEmail={setEmail} onMfaChange={setSecondFactorAfterEmail} afterSignInUrl={afterSignInUrl} />
                         )}
                     </div>
 

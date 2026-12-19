@@ -23,12 +23,14 @@ vi.mock('@app/store/auth/api', async (importOriginal) => {
     };
 });
 vi.mock('@app/store/redux/form-api', () => ({ useIssueMailChallengeMutation: () => [vi.fn()] }));
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
+const search = vi.hoisted(() => ({ params: new URLSearchParams() }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => search.params }));
 vi.mock('@app/components/modal-views/full-screen-modal-context', () => ({ useFullScreenModal: () => ({ closeModal: vi.fn() }) }));
 vi.mock('@app/shadcn/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 const reload = vi.fn();
-vi.mock('@app/utils/browser-navigation', () => ({ reloadPage: () => reload(), navigateTo: vi.fn() }));
+const navigate = vi.fn();
+vi.mock('@app/utils/browser-navigation', () => ({ reloadPage: () => reload(), navigateTo: (url: string) => navigate(url) }));
 
 describe('OtpCodeForm with an account that has an authenticator app', () => {
     beforeEach(() => {
@@ -141,6 +143,58 @@ describe('OtpCodeForm resending a code', () => {
         await resend();
         await waitFor(() => expect(sendMock).toHaveBeenCalled());
         expect(toast).not.toHaveBeenCalled();
+    });
+});
+
+describe('OtpCodeForm on the sign-in page, once signed in', () => {
+    // what the sign-in page's server named (lib/sign-in-destination), here the dashboard's sign-in under a base path
+    const NEXT = 'https://admin.example.test/forms/login';
+
+    beforeEach(() => {
+        verifyMock.mockReset().mockResolvedValue({ data: { access_token: 'x' } });
+        reload.mockReset();
+        navigate.mockReset();
+    });
+    afterEach(() => {
+        search.params = new URLSearchParams();
+    });
+
+    const signIn = (props: Partial<React.ComponentProps<typeof OtpCodeForm>> = {}) => {
+        render(<OtpCodeForm email="maker@example.org" setEmail={vi.fn()} {...props} />);
+        fireEvent.change(screen.getByPlaceholderText('eg: 000000'), { target: { value: '123456' } });
+        fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    };
+
+    it('goes where the page said, exactly as given, not back to this page', async () => {
+        signIn({ afterSignInUrl: NEXT });
+        await waitFor(() => expect(navigate).toHaveBeenCalledWith(NEXT));
+        expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('decides nothing from the address bar', async () => {
+        search.params = new URLSearchParams({ type: 'responder', workspace_id: 'w1', redirect_to: '/acme/forms/f1' });
+        signIn({ afterSignInUrl: NEXT });
+        await waitFor(() => expect(navigate).toHaveBeenCalledWith(NEXT));
+    });
+
+    it('goes on after the second factor as well', async () => {
+        verifyMock.mockResolvedValue({ data: { mfaRequired: true } });
+        challengeMock.mockReset().mockResolvedValue({ data: { loggedIn: true } });
+        signIn({ afterSignInUrl: NEXT });
+        fireEvent.change(await screen.findByLabelText('6-digit code'), { target: { value: '654321' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+        await waitFor(() => expect(navigate).toHaveBeenCalledWith(NEXT));
+        expect(reload).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['where the page named nowhere (the dashboard host)', {}],
+        ['in a dialog', { isModal: true }],
+        ['where the form is shown in place (an invitation)', { afterSignInUrl: undefined }]
+    ])('reloads %s, as before', async (_where, props) => {
+        signIn(props);
+        await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+        expect(navigate).not.toHaveBeenCalled();
     });
 });
 
