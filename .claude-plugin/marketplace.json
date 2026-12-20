@@ -10,7 +10,7 @@
     {
       "name": "bettercollected",
       "source": "./plugins/bettercollected",
-      "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
+      "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server. Its AI form-creation tools send your prompt to OpenAI, whose model writes the outline or form.",
       "category": "productivity",
       "tags": ["forms", "surveys", "privacy", "gdpr", "mcp"]
     }
