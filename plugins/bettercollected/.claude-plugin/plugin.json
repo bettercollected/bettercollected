@@ -1,8 +1,8 @@
 {
   "name": "bettercollected",
   "displayName": "bettercollected",
-  "version": "1.0.0",
-  "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server.",
+  "version": "1.0.1",
+  "description": "Build, edit and publish privacy-friendly forms and read their responses in bettercollected, through its MCP server. Its AI form-creation tools send your prompt to OpenAI, whose model writes the outline or form.",
   "author": {
     "name": "Sireto B.V.",
     "url": "https://bettercollected.com"

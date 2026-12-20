@@ -100,6 +100,25 @@ Ask in plain words, for example:
 | `list_responses`, `get_response` | Read responses |
 | `list_deletion_requests` | The pending privacy deletion queue |
 
+## Which AI model writes the result
+
+Three tools have another AI model write their result, not Claude:
+
+- `create_form_outline` writes a form outline from your prompt and, if you
+  give one, the text of a document;
+- `create_form_with_ai` writes a whole draft form from your prompt;
+- `build_form_from_outline` with `fill_gaps` (on by default) fills in what an
+  outline leaves out, such as the choices of a choice question.
+
+On the hosted service at bettercollected.com, bettercollected's servers send
+your prompt (and that document text, or the outline) to **OpenAI**, whose
+model writes the outline or form; Claude then shows you the result. Nothing is
+sent until a workspace admin has turned on AI for the workspace, and the
+workspace's settings name the provider it was turned on for. All other tools
+read or change your workspace directly and use no other AI model. A
+self-hosted instance uses the provider its operator configures: OpenAI,
+Google Gemini, or its own model.
+
 ## Privacy
 
 Responses are personal data. The plugin's skill tells Claude to read responses
