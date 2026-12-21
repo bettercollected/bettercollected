@@ -73,7 +73,7 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - name: Configure schemathesis using action
-              uses: schemathesis/action@0ae0aafe768ff69cb62fe19d470761981d651466 # v3.2.0
+              uses: schemathesis/action@21bf6e21c84877e5623e649bef771f75693a82b8 # v3.3.0
               with:
                   schema: "https://bettercollected-admin.sireto.dev/api/v1/public/v1/openapi.json"
                   max-examples: 30
