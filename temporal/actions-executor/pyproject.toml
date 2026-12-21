@@ -13,7 +13,7 @@ dependencies = [
     "httpcore==1.0.9",
     "fastapi-mail>=1.6.1",
     "google-api-python-client==2.204.1",
-    "google-auth==2.63.5",
+    "google-auth==2.63.7",
     "cryptography>=50.0.0",
     "elastic-apm==6.26.3",
     "jinja2==3.1.6",
@@ -30,7 +30,7 @@ dependencies = [
 dev = [
     "black>=26.3.1",
     "pytest>=9.1.1",
-    "types-protobuf==7.35.1.20260906",
+    "types-protobuf==7.37.0.20261218",
 ]
 
 [tool.uv]
