@@ -16,7 +16,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
 ]
 dependencies = [
-    "fastapi>=0.168.0",
+    "fastapi>=0.168.4",
     "uvicorn[standard]>=0.56.0",
     "gunicorn>=26.2.0",
     "aiohttp>=3.14.5",
@@ -31,7 +31,7 @@ dependencies = [
     "google-api-python-client>=2.204.1",
     "google-auth>=2.63.5",
     "google-auth-httplib2>=0.4.4",
-    "google-auth-oauthlib>=1.5.0",
+    "google-auth-oauthlib>=1.6.0",
     "googleapis-common-protos>=1.76.0",
     "elastic-apm>=6.26.3",
     "common",
@@ -47,7 +47,7 @@ googleform = "googleform.__main__:main"
 [dependency-groups]
 dev = [
     # the 4.0 codec, for the golden fixtures only (common/db/codec_golden.py)
-    "beanie>=2.2.0",
+    "beanie>=2.4.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-asyncio>=1.5.0",
