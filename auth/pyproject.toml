@@ -8,17 +8,17 @@ authors = [
     { name = "nabin6246", email = "nabin62246@gmail.com" },
 ]
 dependencies = [
-    "fastapi>=0.168.0",
-    "uvicorn[standard]>=0.56.0",
+    "fastapi>=0.168.4",
+    "uvicorn[standard]>=0.58.0",
     "fastapi-users[oauth]>=15.0.5",
     "dependency-injector>=4.49.1",
     "classy-fastapi>=0.6.0",
     "httpx>=0.29.0",
     "pyjwt>=2.15.1",
-    "google-auth-oauthlib>=1.5.0",
+    "google-auth-oauthlib>=1.6.0",
     "google-api-python-client>=2.204.1",
-    "fastapi-mail>=1.4.1",
-    "stripe>=17.1.0",
+    "fastapi-mail>=1.6.9",
+    "stripe>=17.2.0",
     "loguru>=0.8.0",
     "elastic-apm>=6.26.3",
     "cryptography>=50.0.2",
@@ -30,7 +30,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     # the 4.0 classes the import tests seed Mongo with (tests/integration/app/beanie_originals.py)
-    "beanie>=2.2.0",
+    "beanie>=2.4.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-asyncio>=1.5.0",

@@ -13,13 +13,13 @@ dependencies = [
     "httpcore==1.0.9",
     "fastapi-mail>=1.6.1",
     "google-api-python-client==2.204.1",
-    "google-auth==2.63.5",
+    "google-auth==2.63.7",
     "cryptography>=50.0.0",
     "elastic-apm==6.26.3",
     "jinja2==3.1.6",
     "email-validator>=2.3.0",
     "pydantic==2.14.4",
-    "protobuf==7.37.0",
+    "protobuf==7.37.1",
     "procrastinate>=3.10.0,<3.11",
     # procrastinate's PsycopgConnector needs psycopg 3 with a libpq; the image
     # (python:3.11-slim) has none, so the binary wheel bundles it.
@@ -30,7 +30,7 @@ dependencies = [
 dev = [
     "black>=26.3.1",
     "pytest>=9.1.1",
-    "types-protobuf==7.35.1.20260906",
+    "types-protobuf==7.37.0.20261223",
 ]
 
 [tool.uv]

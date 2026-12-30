@@ -34,10 +34,10 @@ describe('overlay stacking scale', () => {
 
 describe('select inside a modal', () => {
     it('renders its listbox on the popover layer, above the modal layer', () => {
-        render(
+        const InviteDialog = ({ selectOpen }: { selectOpen: boolean }) => (
             <Dialog open>
                 <DialogContent title="Invite">
-                    <Select open value="editor">
+                    <Select open={selectOpen} value="editor">
                         <SelectTrigger aria-label="Role">
                             <SelectValue />
                         </SelectTrigger>
@@ -48,6 +48,10 @@ describe('select inside a modal', () => {
                 </DialogContent>
             </Dialog>
         );
+        // The dialog is up before the select opens, as in the app: the dialog hides
+        // the rest of the page first, then the select hides the rest, dialog included.
+        const { rerender } = render(<InviteDialog selectOpen={false} />);
+        rerender(<InviteDialog selectOpen />);
         // An open select hides everything else from assistive tech, the dialog included.
         const dialog = screen.getByRole('dialog', { hidden: true });
         const listbox = screen.getByRole('listbox');
