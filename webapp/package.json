@@ -73,7 +73,7 @@
         "libphonenumber-js": "^1.13.18",
         "lodash": "^4.18.0",
         "lucide-react": "^1.91.0",
-        "minimatch": "^11.0.12",
+        "minimatch": "^11.0.25",
         "moment": "^2.31.0",
         "next": "16.5.1",
         "next-nprogress-bar": "^2.3.11",
@@ -166,10 +166,12 @@
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
         "tar-fs": "^3.1.4",
-        "minimatch": "^11.0.12",
+        "minimatch": "^11.0.25",
         "css-what": "^8.1.0",
         "postcss": "^8.5.34",
-        "sharp": "^0.35.6"
+        "sharp": "^0.35.6",
+        "domutils": "^4.1.0",
+        "parse5": "^8.1.1"
     },
     "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e"
 }
