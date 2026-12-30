@@ -38,7 +38,8 @@ dependencies = [
     "typing-inspect>=0.9.0",
     "pymongo>=4.20.3",
     "pydantic-settings>=2.16.4",
-    "mcp>=2.4.1",
+    # 2.4 drops the schema titles from tools/list; tests/app/controllers/test_mcp_contract.py
+    "mcp>=2.3.0,<2.4",
     "procrastinate>=3.10.0,<3.11",
     "custom-domain-sdk>=0.13.0",
     "pypdf>=7.4.2",
