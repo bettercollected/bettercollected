@@ -13,6 +13,50 @@ See [RELEASING.md](RELEASING.md) for how releases are cut.
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-30
+
+5.4.1 fixes a sign-in loop on the forms domain and closes the open security alerts in the webapp's dependencies. It also brings the Claude plugin 1.0, which signs in with OAuth, a ChatGPT plugin package, and minor and patch updates of the services' dependencies.
+
+**Upgrading from 5.4.0:** nothing to configure.
+
+- **Image tag.** Set `BC_IMAGE_TAG` to `v5.4.1` (the default in `docker-compose.deployment.yml` is now `v5.4.1`). A stack that sets its image tags itself moves every first-party service to `v5.4.1` together.
+- **No database migration and no new settings.**
+- **Rolling back to 5.4.0:** set the image tag back. Nothing else changes.
+
+### Changed
+
+- Dependency updates across the services, in one change: uvicorn 0.58,
+  FastAPI 0.168.4, `fastapi-mail` 1.6.9, beanie 2.4, the OpenAI SDK,
+  pypdf 7.4, ReportLab 5.2.0, protobuf 7.37.1 and other minor and patch
+  updates; in the webapp, Next.js 16.5.3, the Radix primitives, TipTap 3.35.3
+  and other minor and patch updates, and Node 26.15.1 in its image; tokio 1.55
+  and tracing 0.1.45 in the Rust services.
+- The Claude plugin 1.0.0 signs in with your bettercollected account instead of
+  asking for a workspace API key: you choose the workspace and the scopes on the
+  consent screen, and revoke access under "Connected AI apps" on the AI → MCP page.
+  Self-hosted instances and other MCP clients still use API keys
+  (docs/api/README.md#mcp-server).
+- A ChatGPT plugin package for OpenAI's plugin directory (plugins/chatgpt): the
+  listing, the review test cases, the hosted MCP server with OAuth sign-in, and
+  the same `forms` skill as the Claude plugin, kept identical by a test.
+- The Claude plugin (1.0.1) now says which AI model writes the result of its AI
+  form-creation tools: on the hosted service, OpenAI writes the outline or form
+  from your prompt.
+
+### Fixed
+
+- Signing in on the forms domain no longer shows the sign-in page again to someone
+  who has just signed in. A creator goes on to the dashboard, and a respondent who
+  came from "Verify email" goes back to the page they came from. A creator who is
+  already signed in and opens the forms domain's sign-in page is sent to the
+  dashboard.
+
+### Security
+
+- Dependency updates that close the open security alerts in the webapp:
+  `domutils` 4.1.2, `parse5` 8.1.1, `minimatch` 11.0.31, `ua-parser-js` 1.0.42
+  and `semver` 6.3.2.
+
 ## [5.4.0] - 2026-12-16
 
 5.4.0 adds OAuth sign-in to the MCP server, off by default. With it on, an AI app such as ChatGPT or Claude connects by sending you to bettercollected to sign in and approve it, instead of you pasting a workspace API key. You choose one workspace and what the app may do, and you can revoke it at any time. This is what the upcoming ChatGPT app and the next major version of the Claude plugin use. API keys work exactly as before. The release also includes dependency updates and a CI change.
@@ -4222,7 +4266,8 @@ form building, form theming, and self-hosted analytics.
   [v2.2.0 release](https://github.com/bettercollected/bettercollected/releases/tag/v2.2.0)
   and earlier tags for prior history.
 
-[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.4.0...HEAD
+[Unreleased]: https://github.com/bettercollected/bettercollected/compare/v5.4.1...HEAD
+[5.4.1]: https://github.com/bettercollected/bettercollected/compare/v5.4.0...v5.4.1
 [5.4.0]: https://github.com/bettercollected/bettercollected/compare/v5.3.1...v5.4.0
 [5.3.1]: https://github.com/bettercollected/bettercollected/compare/v5.3.0...v5.3.1
 [5.3.0]: https://github.com/bettercollected/bettercollected/compare/v5.2.0...v5.3.0
