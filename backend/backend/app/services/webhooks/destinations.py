@@ -145,7 +145,7 @@ class WebhookDestinationService:
         self._limiter = rate_limiter
         self._audit = audit_repo
         self._clock = clock
-        self._targets = WebhookTargets(crypto, lambda: self._clock())
+        self._targets = WebhookTargets(destination_repo, crypto, lambda: self._clock())
 
     async def _manage(self, user: User, workspace_id: RecordId) -> None:
         await self._authorization.authorize(

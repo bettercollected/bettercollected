@@ -17,14 +17,14 @@ import datetime as dt
 import re
 import secrets as token
 from http import HTTPStatus
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 from backend.app.schemas.webhook import (
     FormWebhookDocument,
     PreviousSecret,
     WebhookDestinationDocument,
 )
-from backend.app.services.registration.secrets import seal
+from backend.app.services.registration.secrets import SecretUnreadable, seal, unseal
 from backend.app.services.webhooks.checks import refused
 
 SECRET_PREFIX = "whsec_"
@@ -94,6 +94,36 @@ def replace(holder: Holder, crypto, secret: str, now: dt.datetime) -> None:
     retire(holder, now)
     holder.secret_sealed = seal(crypto, holder.workspace_id, holder.id, secret)
     holder.secret_set_at = now
+
+
+def leave(
+    holder: FormWebhookDocument,
+    destination: WebhookDestinationDocument,
+    crypto,
+    now: dt.datetime,
+) -> None:
+    """``holder`` stops using ``destination``. Its receiver knows no other secret
+    yet, so what signs there now still counts for ``OVERLAP`` here too, and what
+    was replaced there lately for as long as it does there. They join the ones the
+    webhook itself had before: the last ``MAX_PREVIOUS`` of all are kept, one that
+    was in use twice only once. Each is sealed again, for the webhook (an envelope
+    names whose it is); one that cannot be read stays behind. Call this before the
+    webhook gets a secret of its own."""
+    left = destination.model_copy()
+    retire(left, now)
+    replaced = [(left, p) for p in left.previous_secrets]
+    replaced += [(holder, p) for p in holder.previous_secrets if p.until > now]
+    replaced.sort(key=lambda owned: owned[1].until, reverse=True)
+    kept: Dict[Tuple[Optional[str], str], PreviousSecret] = {}
+    for owner, previous in replaced:
+        try:
+            secret = unseal(crypto, owner.workspace_id, owner.id, previous.sealed)
+        except SecretUnreadable:
+            continue
+        if (secret, previous.host) not in kept:
+            sealed = seal(crypto, holder.workspace_id, holder.id, secret)
+            kept[secret, previous.host] = previous.model_copy(update={"sealed": sealed})
+    holder.previous_secrets = list(kept.values())[:MAX_PREVIOUS]
 
 
 def still_valid(holder: Holder, host: str, now: dt.datetime) -> List[PreviousSecret]:

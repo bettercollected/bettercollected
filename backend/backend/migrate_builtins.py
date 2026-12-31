@@ -66,6 +66,7 @@ def migration_of(container, temporal: bool = False, override: bool = False):
         workspace_repo=container.workspace_repo(),
         workspace_form_repo=container.workspace_form_repo(),
         webhook_repo=container.form_webhook_repo(),
+        destination_repo=container.webhook_destination_repo(),
         email_repo=container.form_email_action_repo(),
         audit_repo=container.webhook_audit_repo(),
         copy_recipient_service=container.copy_recipient_service(),

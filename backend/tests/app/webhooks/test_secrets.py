@@ -495,7 +495,7 @@ async def test_an_attempt_ends_however_often_the_secret_is_replaced(world, monke
     world.tls.handler = knows()
     outcome, _row = await run(log)
     assert outcome.status == "failed"
-    assert len(world.tls.requests) == MAX_REQUESTS == 4
+    assert len(world.tls.requests) == MAX_REQUESTS == 7
 
 
 async def test_an_old_secret_signs_for_the_host_it_was_used_with_only(world, lines):
@@ -505,9 +505,8 @@ async def test_an_old_secret_signs_for_the_host_it_was_used_with_only(world, lin
     await update(world, url="https://elsewhere.example.net/hooks")
     assert (await shown(world)).previous_secret_until is None
     world.tls.handler = knows()
-    row = await stored(world)
-    assert row.host == "elsewhere.example.net"
-    assert service()._targets.of(row).previous == ()
+    target = await service()._targets.of(await stored(world))
+    assert target.host == "elsewhere.example.net" and target.previous == ()
     # another path on the same host is the same receiver
     await update(world, url="https://case.example.org/v2/hooks")
     assert (await shown(world)).previous_secret_until is not None
@@ -560,7 +559,7 @@ async def test_an_edit_saved_during_a_rotation_does_not_bring_the_old_secret_bac
     await update(world, fields=[{"source": "age"}])
     row = await stored(world)
     assert [f.key for f in row.fields] == ["age"]
-    target = service()._targets.of(row)
+    target = await service()._targets.of(row)
     assert service()._targets.secret(target) == made[0]
     assert service()._targets.previous_secrets(target) == [world.hook.secret]
 
@@ -761,7 +760,7 @@ async def test_putting_the_address_back_counts_after_a_colleague_changed_it(
     changed_after_reading(monkeypatch, lambda: update(world, url=other))
     await update(world, url=URL)
     row = await stored(world)
-    assert service()._targets.url(service()._targets.of(row)) == URL
+    assert service()._targets.url(service()._targets.of_own(row)) == URL
 
 
 async def test_picking_the_questions_a_colleague_changed_counts(world, monkeypatch):

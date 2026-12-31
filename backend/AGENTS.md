@@ -1113,8 +1113,8 @@ one of ours; `services/image_urls.py` is the single allow-list:
 
 Behind `WEBHOOKS_ENABLED` (default off; `config/webhooks_settings.py`, read at call time through
 `services/webhooks/mode.py`: off means 422 `webhooks_off` on create/enable/test, nothing queued or sent). A form's
-admins (`workspace.manage`) send the mapped questions' answers to an https address, HMAC-signed. Docs:
-`docs/webhooks.md`. Rules to keep:
+admins (`workspace.manage`) send the mapped questions' answers to an https address, HMAC-signed: one of the form itself, or
+a destination the workspace's forms share. Docs: `docs/webhooks.md`. Rules to keep:
 
 - Code in `services/webhooks/` (`guard.py` address rules, `sender.py` the signed POST, `payload.py` body and signature,
   `retry.py` the schedule, `service.py` the logic of a form's webhooks, `destinations.py` the workspace's destinations,
@@ -1124,8 +1124,10 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
   **`webhooks` queue** (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the actions
   executor. `bc_jobs_exec` must stay unable to see or queue it (`jobs/schema.py`, the RLS test in
   `tests/app/jobs/test_executor_role.py`): any new queue is invisible to it by default, keep it that way.
-- Open an address or a secret through `WebhookTargets` only (`targets.py`), the webhook's as well as the destination's.
-- A secret is replaced through `signing.replace` only: the one before then counts for 24 hours, for the host it was
+- **Never read `host`, `url_sealed` or `secret_sealed` from a stored webhook: ask `WebhookTargets`.** A webhook that uses a
+  destination stores only its `destination_id` (its own three are empty); the target is looked up by workspace and id each
+  time, so one change holds for every form and a destination of another workspace is never found. No target: nothing is sent.
+- A secret is replaced through `signing.replace` / `retire` / `leave` only: the one before then counts for 24 hours, for the host it was
   used with, and `_send` tries it after a refusal (never after a timeout or a 5xx). An entered secret is checked by the
   service (`signing.entered`), never by the request model; only an answer that **generated** a secret returns one.
 - Write a stored webhook or destination with the repository's `change(apply)`: it holds the row's lock, so an edit cannot
@@ -1133,20 +1135,22 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
   exception is `migrate_builtins apply`, which writes the rows it derives from the old actions as a whole.
 - The address is sealed (`services/webhooks/sealing.py`, `url_sealed`; only `host` in clear). Only `get_webhook` and
   `get_destination` (the owner-facing detail reads) return it. Otherwise it is opened only to send (the delivery job), to
-  check it again before a webhook is switched on, to compare it with an entered one (`has_url`), by `migrate_builtins
-  verify` and by the key rotation; lists, other DTOs, audit and logs never carry it.
+  check it again before a webhook is switched on or starts to use a destination (`_check_again`), to compare it with an
+  entered one (`has_url`), by `migrate_builtins verify` and by the key rotation; lists, other DTOs, audit and logs never
+  carry it.
 - The log row is the delivery (its id is the `X-Bettercollected-Delivery` header on every attempt): ids, status,
   counters, timings and one of our codes. **Never** an answer, body, address, secret or the destination's text, in the
   row, a log line or the queue. Kept 30 days (`LOG_RETENTION`, daily purge). Other action types write the same
   table (`action_type`): webhooks and email actions.
 - Outbound calls go through `registration/client.py` (`safe_http.py` rules): never a second HTTP path, never an
-  http/private allowance. The guard runs when an address is saved, when a webhook is switched on and at every
-  connection. Webhooks carry no files.
+  http/private allowance. The guard runs when an address is saved, when a webhook is switched on or starts to use a
+  destination and at every connection. Webhooks carry no files.
 - A table with sealed values belongs in the auth key rotation (`admin/tasks/impl/authkeys_core.py`, its catalogue and
   `postgres/ensure-admin-roles.sh`), the old secrets (`previous_secrets`) included.
 - Tests: `tests/app/webhooks/` (SSRF matrix `test_guard.py`, delivery, retries, rebinding and erasure
   `test_delivery.py`, secrets, audit, log, purge, privacy `test_api.py`, roles `test_permissions.py`, replacing a secret
-  `test_secrets.py`, the workspace's destinations `test_destinations.py` and `test_destination_storage.py`).
+  `test_secrets.py`, the workspace's destinations `test_destinations.py` and `test_destination_storage.py`, a form's webhook
+  on one `test_destination_webhooks.py`).
 
 ## Form versions page (list, compare, restore)
 

@@ -302,6 +302,26 @@ class PostgresFormWebhookRepository(_SecretsRepository):
         if found.scalar_one_or_none() is None:
             raise DestinationMissing()
 
+    @staticmethod
+    async def _destination_held(
+        session, document: FormWebhookDocument
+    ) -> Optional[WebhookDestinationDocument]:
+        """The destination ``document`` uses as it is stored now, its row locked
+        for sharing until ``session`` ends. None when it uses none."""
+        if not document.destination_id:
+            return None
+        doc = (
+            await session.execute(
+                select(WebhookDestinationRow.doc)
+                .where(
+                    WebhookDestinationRow.id == _id(document.destination_id),
+                    WebhookDestinationRow.workspace_id == _id(document.workspace_id),
+                )
+                .with_for_update(read=True)
+            )
+        ).scalar_one_or_none()
+        return None if doc is None else decode(WebhookDestinationDocument, doc)
+
     async def save(self, document: FormWebhookDocument) -> FormWebhookDocument:
         """Store a new webhook; ``change`` is for one that exists."""
         if not document.destination_id:
@@ -318,10 +338,16 @@ class PostgresFormWebhookRepository(_SecretsRepository):
         workspace_id,
         form_id,
         webhook_id,
-        apply: Callable[[FormWebhookDocument], None],
+        apply: Callable[..., None],
+        with_destination: bool = False,
     ) -> Optional[FormWebhookDocument]:
         """Apply ``apply(stored)`` (a plain function; what it raises undoes the
-        change) to the stored webhook and write it. None when there is none."""
+        change) to the stored webhook and write it. None when there is none.
+
+        ``with_destination``: ``apply(stored, destination)``, with the destination
+        the webhook uses as it is stored now (None when it uses none), its row
+        held until this commits: a rotation of its secret is either in it or
+        waits, so a webhook that leaves it takes along the newest secrets."""
         async with self._session() as session, session.begin():
             stored = await self._locked(
                 session, *self._is(workspace_id, form_id, webhook_id)
@@ -329,7 +355,10 @@ class PostgresFormWebhookRepository(_SecretsRepository):
             if stored is None:
                 return None
             used = stored.destination_id
-            apply(stored)
+            if with_destination:
+                apply(stored, await self._destination_held(session, stored))
+            else:
+                apply(stored)
             if stored.destination_id not in (None, used):
                 await self._hold_destination(session, stored)
             stored.touch()

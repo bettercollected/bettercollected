@@ -41,7 +41,8 @@ from backend.app.services.webhooks.service import (
 class WebhooksRouter(Routable):
     """Sending a form's submissions to an https address of the workspace's own
     (docs/webhooks.md). Owners and admins configure; whoever edits the form or
-    reads the audit log sees the delivery log. A signing secret is shown once,
+    reads the audit log sees the delivery log. A webhook has an address of its
+    own or uses a destination of the workspace. A signing secret is shown once,
     by the answer that generated it: no other response carries one."""
 
     @get("/{workspace_id}/webhooks/status")
@@ -194,8 +195,9 @@ class WebhooksRouter(Routable):
         status_code=HTTPStatus.CREATED,
         responses={
             422: {
-                "description": "webhooks_off, invalid_url, not_https, not_allowed, "
-                "unreachable, invalid_secret, invalid_key, too_many_webhooks, ..."
+                "description": "webhooks_off, url_or_destination, invalid_url, "
+                "not_https, not_allowed, unreachable, invalid_secret, invalid_key, "
+                "too_many_webhooks, ..."
             },
         },
     )
@@ -206,7 +208,9 @@ class WebhooksRouter(Routable):
         request: WebhookCreateDto,
         user: User = Depends(get_full_user),
     ) -> Union[WebhookCreatedDto, WebhookDto]:
-        """The answer has the secret only when it was generated here."""
+        """With ``url``: an address and a secret of its own. With
+        ``destinationId``: those of a destination of the workspace. The answer
+        has the secret only when it was generated here."""
         return await container.webhook_service().create_webhook(
             workspace_id, form_id, request, user
         )
@@ -219,7 +223,10 @@ class WebhooksRouter(Routable):
         webhook_id: str,
         request: WebhookUpdateDto,
         user: User = Depends(get_full_user),
-    ) -> WebhookDto:
+    ) -> Union[WebhookCreatedDto, WebhookDto]:
+        """The answer has a secret only when one was generated: for a webhook
+        without one of its own (it leaves a destination, or lost it) that is
+        given an address."""
         return await container.webhook_service().update_webhook(
             workspace_id, form_id, webhook_id, request, user
         )

@@ -50,12 +50,13 @@ from backend.app.services.builtin_actions import sheets
 from backend.app.services.builtin_actions.links import responses_link
 from backend.app.services.email_actions import defaults as email_defaults
 from backend.app.services.email_actions.mode import email_actions_enabled, mail_configured
-from backend.app.services.registration.secrets import SecretUnreadable, seal, unseal
+from backend.app.services.registration.secrets import SecretUnreadable, seal
 from backend.app.services.webhooks import formats, guard
 from backend.app.services.webhooks.mode import webhooks_enabled
-from backend.app.services.webhooks.sealing import seal_url, unseal_url
+from backend.app.services.webhooks.sealing import seal_url
 from backend.app.services.webhooks.service import MAX_WEBHOOKS_PER_FORM
 from backend.app.services.webhooks.signing import new_secret
+from backend.app.services.webhooks.targets import WebhookTargets
 from backend.config import settings
 from backend.db.models import (
     FormEmailActionRow,
@@ -163,6 +164,7 @@ class BuiltinMigration:
         workspace_repo,
         workspace_form_repo,
         webhook_repo,
+        destination_repo,
         email_repo,
         audit_repo,
         copy_recipient_service,
@@ -181,6 +183,7 @@ class BuiltinMigration:
         self._copy = copy_recipient_service
         self._crypto = crypto
         self._clock = clock
+        self._targets = WebhookTargets(destination_repo, crypto, clock)
         # ``async (form_id | None) -> [workflow ids]``: the open ``run_action_code``
         # workflows, when the executor's ``run_action`` is on Temporal (None: it is
         # on the Postgres queue, which is looked at directly). The override (the
@@ -708,17 +711,24 @@ class BuiltinMigration:
                 report.add(f"problem.{kind}_enabled_differs")
             if entry.enabled:
                 report.add("problem.both_on")
-            if kind == "webhook":
-                try:
-                    unseal_url(self._crypto, workspace_id, target.id, target.url_sealed)
-                    if target.format in formats.SIGNED:
-                        unseal(self._crypto, workspace_id, target.id, target.secret_sealed)
-                except SecretUnreadable:
-                    report.add("problem.webhook_unreadable")
+            if kind == "webhook" and not await self._opens(target):
+                report.add("problem.webhook_unreadable")
             if str(entry.id) not in builtins:
                 report.add("problem.action_unknown")
         await self._verify_targets(report, workspace, form)
         return report
+
+    async def _opens(self, hook: FormWebhookDocument) -> bool:
+        """Whether the address and, when it is signed, the secret can be read:
+        its own, or those of the workspace destination it uses by now."""
+        target = await self._targets.of(hook)
+        if target is None:
+            return False
+        try:
+            self._targets.url(target)
+            return hook.format not in formats.SIGNED or bool(self._targets.secret(target))
+        except SecretUnreadable:
+            return False
 
     async def _verify_targets(
         self, report: Report, workspace: Optional[str], form: Optional[str]
