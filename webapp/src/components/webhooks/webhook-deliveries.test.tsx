@@ -184,12 +184,12 @@ describe('Deliveries', () => {
     });
 
     it('names every part of a webhook that a change can touch', () => {
-        const parts = ['url', 'secret', 'previous_secrets', 'fields', 'condition', 'format', 'all_questions', 'enabled'];
+        const parts = ['destination', 'url', 'secret', 'previous_secrets', 'fields', 'condition', 'format', 'all_questions', 'enabled'];
         for (const tree of [enBuilder.WEBHOOKS as any, nlBuilder.WEBHOOKS as any]) for (const part of parts) expect(tree.CHANGES.FIELD[part], part).toBeTruthy();
-        auditState.data = [{ id: 'a1', webhookId: 'w1', event: 'updated', actorId: 'u1', changed: ['url', 'previous_secrets'], host: 'crm.example.com', createdAt: '2026-10-26T10:00:00Z' }];
+        auditState.data = [{ id: 'a1', webhookId: 'w1', event: 'updated', actorId: 'u1', changed: ['destination', 'previous_secrets'], host: 'crm.example.com', createdAt: '2026-10-26T10:00:00Z' }];
         render(<WebhookDeliveries workspaceId="ws1" formId="f1" />, { wrapper });
         fireEvent.click(screen.getByRole('button', { name: 'Show changes' }));
-        expect(screen.getByRole('list', { name: 'Changes to the webhooks' })).toHaveTextContent('address, old secret stopped');
+        expect(screen.getByRole('list', { name: 'Changes to the webhooks' })).toHaveTextContent('destination, old secret stopped');
     });
 
     it('speaks Dutch', async () => {

@@ -30,6 +30,11 @@ export const ERROR_CODES = [
     'format_has_no_fields',
     'format_not_signed',
     'invalid_secret',
+    'url_or_destination',
+    'uses_destination',
+    'format_has_no_destination',
+    'destination_not_found',
+    'changed_meanwhile',
     'invalid_name',
     'name_taken',
     'too_many_destinations',
@@ -102,10 +107,13 @@ export function destinationErrorKey(code: unknown): string {
     }
 }
 
+/** For a form's webhook whose address is checked (it is saved or switched on): the address is its destination's when it uses one. */
+export const addressErrorKey = (code: string, usesDestination: boolean) => (code === 'rate_limited' || (code === 'url_unreadable' && usesDestination) ? destinationErrorKey(code) : errorKey(code));
+
 export const deliveryErrorKey = (code?: string | null) => `WEBHOOKS.DELIVERIES.ERROR.${isKnown(DELIVERY_ERROR_CODES, code) ? code : 'unknown'}`;
 
 /** Which field of the form a refusal belongs to (so it sits next to it), or null for the form as a whole. */
-export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secret' | 'name' | null {
+export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secret' | 'destination' | 'name' | null {
     switch (code) {
         case 'invalid_url':
         case 'not_https':
@@ -123,6 +131,10 @@ export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secr
             return 'condition';
         case 'invalid_secret':
             return 'secret';
+        case 'destination_not_found':
+        case 'url_or_destination':
+        case 'format_has_no_destination':
+            return 'destination';
         case 'invalid_name':
         case 'name_taken':
             return 'name';
