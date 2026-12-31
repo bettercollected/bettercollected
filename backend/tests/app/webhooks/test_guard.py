@@ -138,8 +138,16 @@ async def test_an_address_is_normalised_to_one_ascii_form(answers):
         "https://example.org/hook?a=1&b=2": "https://example.org/hook?a=1&b=2",
         # internationalised names become punycode, then are checked like any other
         "https://bücher.example/hook": "https://xn--bcher-kva.example/hook",
+        # letters that once were written as others (ss, σ) are names of their own
+        "https://straße.example/hook": "https://xn--strae-oqa.example/hook",
+        "https://βόλος.example/hook": "https://xn--nxasmm1c.example/hook",
+        # a name with a symbol is taken as registries write it, and only so
+        "https://xn--i-7iq.example/hook": "https://xn--i-7iq.example/hook",
         # fullwidth letters and the ideographic full stop fold to plain ASCII
         "https://ｅxample。org/hook": "https://example.org/hook",
+        # a trailing full stop is dropped in either form
+        "https://example.org./hook": "https://example.org/hook",
+        "https://example.org。/hook": "https://example.org/hook",
         # a zero-width space inside a label is dropped by nameprep
         "https://ex​ample.org/hook": "https://example.org/hook",
     }
@@ -165,6 +173,7 @@ async def test_the_resolver_is_asked_for_the_ascii_host_only(monkeypatch):
 async def test_a_host_that_does_not_convert_is_refused(answers):
     assert await refused("https://" + "ü" * 70 + ".example/hook") == "invalid_url"
     assert await refused("https://exa\ud800mple.org/hook") == "invalid_url"
+    assert await refused("https://i❤.example/hook") == "invalid_url"
 
 
 # ------------------------------------------------------- resolved addresses

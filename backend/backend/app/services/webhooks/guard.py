@@ -34,6 +34,8 @@ import re
 from typing import Tuple
 from urllib.parse import urlsplit
 
+import idna
+
 from backend.app.services import safe_http
 from backend.app.services.registration import client
 
@@ -68,12 +70,18 @@ class DestinationRefused(Exception):
 
 
 def _ascii_host(host: str) -> str:
-    """The IDNA (punycode) form of ``host``, lower case. Raises ``invalid_url``
-    for a name that does not convert (a label too long, a forbidden character)."""
+    """The IDNA (punycode) form of ``host``, lower case, by the rules registries
+    use today: Python's own ``idna`` codec writes ``straße`` as ``strasse``, a
+    name that can belong to someone else. Raises ``invalid_url`` for a name that
+    does not convert: a label too long, a forbidden character, or a symbol such
+    as an emoji (browsers do take those; here only their ``xn--`` form counts)."""
+    if host.isascii():
+        return host.lower()
     try:
-        return host.encode("idna").decode("ascii").lower()
-    except (UnicodeError, ValueError):
+        name = idna.encode(host, uts46=True, transitional=False)
+    except UnicodeError:  # idna.IDNAError is one
         raise DestinationRefused("invalid_url")
+    return name.decode("ascii").lower()
 
 
 def normalise(url: str) -> Tuple[str, str]:
@@ -98,7 +106,11 @@ def normalise(url: str) -> Tuple[str, str]:
     raw_host = (parts.hostname or "").rstrip(".")
     if not raw_host or ":" in raw_host:
         raise invalid  # no host, or an IPv6 literal
-    host = _ascii_host(raw_host)
+    # a full stop other than "." (such as "。") becomes "." only when converted,
+    # so a trailing one is dropped here as "example.org." is above
+    host = _ascii_host(raw_host).rstrip(".")
+    if not host:
+        raise invalid
     # only the host may be non-ASCII; the rest is already percent-encoded
     if not (parts.path + parts.query).isascii():
         raise invalid
