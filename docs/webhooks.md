@@ -53,8 +53,8 @@ the form.
   afterwards, or enter an address: a webhook that has no secret then gets one, in that answer once.
 
 Creating, changing and deleting a destination is recorded in the workspace's [audit log](audit-log.md): its id and the names of what changed (`name`, `url`,
-`secret`, `previous_secrets`), never a value. The two webhooks of two forms on one destination are signed with the same secret; `form_id` in the body says which
-form a delivery comes from.
+`secret`, `previous_secrets`), never a value. The two webhooks of two forms on one destination are signed with the same secret; the body says
+[which form a delivery comes from](#where-a-delivery-comes-from).
 
 ## Replacing a secret
 
@@ -79,11 +79,36 @@ secret in use counts. Without that the old one stops by itself after the 24 hour
 `POST <address>` with `Content-Type: application/json` and this body (field order as shown, no spaces):
 
 ```json
-{"event":"submission","delivery_id":"<24 hex>","form_id":"<id>","response_id":"<id>","submitted_at":"2026-10-31T09:00:00Z","data":{"full_name":"…","age":36}}
+{"event":"submission","delivery_id":"<24 hex>","form_id":"<id>","response_id":"<id>","submitted_at":"2026-10-31T09:00:00Z","data":{"full_name":"…","age":36},"workspace":{"id":"<id>","slug":"acme"},"form":{"slug":"intake","title":"Intake","url":"https://forms.example.com/acme/forms/intake","language":"nl","version":7},"questions":{"full_name":{"title":"Your full name","type":"short_text","hidden":false},"age":{"title":"Your age","type":"number","hidden":false}}}
 ```
 
 Only the mapped questions are in `data`; nothing else about the response is. The answers are decrypted inside the delivery job, reduced to those
-questions and sent: they are never stored, queued or logged. A **test event** has `"event":"test"`, `response_id` and `submitted_at` null and made-up values.
+questions and sent: they are never stored, queued or logged. A **test event** has `"event":"test"`, `response_id` and `submitted_at` null and made-up values;
+its other fields are those of a real delivery. A response that an API key made also has `"source":"api"`, right after `data`
+([submissions API](submissions-api.md)).
+
+### Where a delivery comes from
+
+`workspace`, `form` and `questions` say it in terms a receiver knows (in the `envelope` [format](#formats) only). None of them holds an answer.
+
+| Field | What it is |
+|---|---|
+| `workspace.id`, `workspace.slug` | The workspace. A form's slug is unique only within one workspace, so a receiver that goes by slugs needs both. This slug can change too, the id cannot. |
+| `form.slug`, `form.url` | The form's public address at the moment of sending: on the workspace's [own domain](custom-domain.md) once that is in use, else on `API_CLIENT_URL`, as in the mails the server sends. Set that to the address your forms are on. Both can change, `form_id` is the fixed reference. |
+| `form.title`, `form.language`, `form.version` | Those of the published version that was filled in. The language is a tag such as `nl`, `null` when the form has none set. A test event has the latest published version, and `version` is `null` while the form was never published. |
+| `questions` | The questions of `data`, under the same names and in the form's order, hidden fields last. Each has a `title` (plain text, at most 200 characters), a `type` and `hidden`. |
+
+- **`type`** is `short_text`, `long_text`, `email`, `url`, `phone_number`, `number`, `rating`, `linear_rating`, `opinion_scale`, `yes_no`, `date`, `day`, `time`,
+  `date_range`, `currency`, `tags`, `address`, `multiple_choice`, `dropdown`, `calculated` or `group`. See [Values](#values) for what each sends.
+- **`hidden`** is `true` for a hidden field: the respondent did not fill it in, its value came with the link, and whoever opens the link can change it there. Its
+  `type` is always `short_text` and its `title` is its name.
+- **A repeating group** has `questions` of its own, under the ids its items use in `data`.
+- **A title that quotes an earlier answer** names the question it quotes, never the answer. In a title of plain text, a `{{field:…}}` stays as it was written.
+- **`null`** stands for what could not be read. It never stops a delivery.
+- **The size [limit](#limits-and-abuse)** counts for the answers first. A body that would be over it has `null` for `questions`, and goes without all three fields when that
+  is not enough.
+
+A field that is added comes after the ones that were there, which stay as they are. So ignore a field you do not know instead of refusing the delivery.
 
 ### Formats
 
@@ -190,9 +215,9 @@ destination's `Retry-After` when that is longer (capped at one hour).
 | 3xx | `failed` at once: redirects are never followed |
 | the address no longer passes the guard | `failed` at once (`not_allowed`) |
 
-Timeouts of a request: 5 s to connect, 10 s per read or write, 20 s in all. Every attempt of one delivery uses the same delivery id and the same body, unless the
-questions or the format of the webhook are changed in between. When that happens during an attempt, nothing more is sent in it (`webhook_changed`) and the next one builds
-the new body, so a new address never gets what was chosen for the one before. A delivery is
+Timeouts of a request: 5 s to connect, 10 s per read or write, 20 s in all. Every attempt of one delivery uses the same delivery id and the same body, as long as
+nothing it says is changed in between (the slugs and the link are those of the moment). When the questions or the format of the webhook are changed during an attempt, nothing
+more is sent in it (`webhook_changed`) and the next one builds the new body, so a new address never gets what was chosen for the one before. A delivery is
 bound to the host it was queued for (the one the respondent was shown): if the address of the webhook or its destination points to another host by the time an attempt runs, the delivery is cancelled (`destination_changed`) and nothing is sent, also for a retry. It is idempotent on its (webhook, response) pair: a repeated hand-off from the submit path never queues it twice, and a queued job is claimed atomically, so two
 workers never send one delivery at the same time. A submission that was erased before the send is never sent (erasure wins over a late delivery). A pending
 delivery whose job was never queued, or whose worker died, is queued again by a sweep every 5 minutes.
@@ -257,7 +282,7 @@ address, by **host name** only, and that deleting a response here does not delet
   after that ([Replacing a secret](#replacing-a-secret)) follow a refusal only, never a timeout or a 5xx: one per old secret that still counts, and one with the
   secret in use when that was replaced while the delivery was under way.
 - The delivery's attempt count is the log row's own, so a job queued afresh (after the switch was off, or by the sweep) never gives a delivery more than 6 attempts.
-- The destination can learn that a submission happened and the mapped answers, nothing else. The creator learns only a status code, a time and one of our
+- The destination can learn that a submission happened, the mapped answers with their questions, and the workspace and form they are from, nothing else. The creator learns only a status code, a time and one of our
   codes, never a reply: a webhook is not a way to read an internal service.
 - Deliveries are sent by at most `JOBS_CONCURRENCY` (default 4) at a time per worker. Each request is bounded to 20 s. An attempt is one request; while
   [replaced secrets](#replacing-a-secret) still count and the receiver refuses, it is one more for each, at most 7 in all (the secret in use, three of the

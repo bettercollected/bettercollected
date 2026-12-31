@@ -57,6 +57,7 @@ from backend.app.services.webhooks.checks import checked_url
 from backend.app.services.webhooks.checks import not_found as _not_found
 from backend.app.services.webhooks.checks import rate_limit
 from backend.app.services.webhooks.checks import refused as _refused
+from backend.app.services.webhooks.context import WebhookContext
 from backend.app.services.webhooks.sealing import seal_url
 from backend.app.services.webhooks.mode import refuse_when_off, webhooks_enabled
 from backend.app.services.webhooks.retry import (  # noqa: F401
@@ -366,6 +367,7 @@ class WebhookService:
         self._clock = clock
         # the Slack and Discord messages name the workspace in their link
         self._workspaces = workspace_repo
+        self._context = WebhookContext(workspace_repo, workspace_form_repo)
 
     # ------------------------------------------------------------ status
 
@@ -1201,6 +1203,7 @@ class WebhookService:
             form = await self._forms.get_latest_version_of_form(
                 RecordId(str(log.form_id))
             ) or await self._forms.get_form_document_by_id(str(log.form_id))
+            version = getattr(form, "version", None)
             answers, hidden_fields = {}, None
         else:
             response = await self._responses.workspace_response(
@@ -1215,6 +1218,7 @@ class WebhookService:
                 logger.info("webhook dropped, response gone: delivery={}", log.id)
                 return Outcome("gone")
             form = await self._form_of_response(response)
+            version = getattr(response, "form_version", None)
             # the only place answers are decrypted: in memory, for this attempt
             answers, hidden_fields = self._open_answers(log.workspace_id, response)
             response_id = str(response.response_id)
@@ -1248,6 +1252,7 @@ class WebhookService:
                 submitted_at=submitted_at,
                 data=data,
                 source=source,
+                context=await self._context.of(hook, form, version, mapping),
             )
             del data
         else:

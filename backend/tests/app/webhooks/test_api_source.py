@@ -15,7 +15,7 @@ from backend.app.services.submissions_api.service import (
 from backend.config import settings
 from tests.app.controllers.data import testUser
 from tests.app.registration.helpers import publish, submit
-from tests.app.webhooks.helpers import logs_of, make_webhook
+from tests.app.webhooks.helpers import ENVELOPE, logs_of, make_webhook
 
 pytestmark = pytest.mark.asyncio
 
@@ -50,6 +50,8 @@ async def test_source_is_api_only_for_a_key_made_response(
     )
     sent = await _sent_for(form, made["responseId"], tls)
     assert sent["source"] == "api"
+    # it stays where it was, before the fields that came later
+    assert list(sent) == [*ENVELOPE[:6], "source", *ENVELOPE[6:]]
     assert sent["data"] == {"name": "Ada", "age": 36}
     # nothing of the key leaves
     assert "crm" not in json.dumps(sent) and created.id not in json.dumps(sent)

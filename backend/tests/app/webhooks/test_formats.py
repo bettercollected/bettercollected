@@ -23,12 +23,13 @@ from backend.app.services.webhooks.service import (
     WebhookCreateDto,
     WebhookUpdateDto,
 )
+from backend.config import settings
 from tests.app.controllers.data import testUser
 from tests.app.controllers.test_permission_matrix import _cookies
 from tests.app.registration.conftest import memory_jobs  # noqa: F401
 from tests.app.registration.helpers import ANSWERS, publish, submit
 from tests.app.registration.tls_server import PUBLIC_ADDRESS, DialToServer, TlsServer
-from tests.app.webhooks.helpers import logs_of, make_webhook
+from tests.app.webhooks.helpers import ENVELOPE, logs_of, make_webhook
 
 pytestmark = pytest.mark.asyncio
 
@@ -113,6 +114,19 @@ async def deliver(workspace, form, hook, memory_jobs):
     return response, row, outcome
 
 
+async def body_of(format_, workspace, form, response):
+    """The body ``test_format_bodies.py`` pins: nothing is added to these formats
+    (what a delivery says about its form is in the signed one only)."""
+    latest = await container.form_repo().get_latest_version_of_form(form.form_id)
+    return formats.build(
+        format_,
+        formats.form_view(latest),
+        formats.response_view(response.response_id, ANSWERS),
+        workspace_name=workspace.workspace_name,
+        client_url=settings.api_settings.CLIENT_URL,
+    )
+
+
 async def test_a_legacy_list_webhook_sends_the_executors_body_signed(
     workspace, legacy_server, memory_jobs, lines
 ):
@@ -134,6 +148,7 @@ async def test_a_legacy_list_webhook_sends_the_executors_body_signed(
     assert by_id["people.1.pyears"]["answer"] == ""
     # the executor's own serialization, byte for byte
     assert request.body == json.dumps(sent).encode()
+    assert request.body == await body_of(formats.LEGACY_LIST, workspace, form, response)
     h = request.headers
     assert h["content-type"] == "application/json"
     # new: the signature headers of every webhook
@@ -188,12 +203,13 @@ async def test_slack_gets_its_message_unsigned(workspace, slack_server, memory_j
     assert "x-bettercollected-signature" not in h and "x-bettercollected-timestamp" not in h
     assert h["x-bettercollected-delivery"] == str(log.id)
     assert request.body == json.dumps(sent).encode()
+    assert request.body == await body_of(formats.SLACK, workspace, form, response)
 
 
 async def test_discord_gets_its_message_unsigned(workspace, discord_server, memory_jobs):
     form = await publish(workspace)
     hook = await moved(workspace, form, formats.DISCORD, DISCORD_URL, secret=False)
-    _response, _log, outcome = await deliver(workspace, form, hook, memory_jobs)
+    response, _log, outcome = await deliver(workspace, form, hook, memory_jobs)
     assert outcome.status == "delivered"
     (request,) = discord_server.requests
     sent = json.loads(request.body)
@@ -202,6 +218,7 @@ async def test_discord_gets_its_message_unsigned(workspace, discord_server, memo
     assert embed["fields"][0] == {"name": "Full name", "value": "Ada Example", "inline": False}
     assert len(embed["fields"]) <= 25
     assert "x-bettercollected-signature" not in request.headers
+    assert request.body == await body_of(formats.DISCORD, workspace, form, response)
 
 
 async def test_a_chat_row_pointing_elsewhere_is_never_sent_to(
@@ -278,7 +295,7 @@ async def test_an_all_questions_envelope_sends_every_question_under_its_id(
     sent = json.loads(legacy_server.requests[0].body)
     # the signed envelope, with every question a webhook can send (no file, no
     # statement), keyed by the question's id
-    assert list(sent) == ["event", "delivery_id", "form_id", "response_id", "submitted_at", "data"]
+    assert list(sent) == ENVELOPE
     assert list(sent["data"]) == [
         "name", "story", "mail", "age", "agree", "born", "colour", "colours", "people"
     ]
@@ -379,7 +396,7 @@ async def test_after_the_switch_the_receiver_still_gets_every_question(
     _response, _log, outcome = await deliver(workspace, form, legacy, memory_jobs)
     assert outcome.status == "delivered"
     sent = json.loads(legacy_server.requests[0].body)
-    assert list(sent) == ["event", "delivery_id", "form_id", "response_id", "submitted_at", "data"]
+    assert list(sent) == ENVELOPE
     assert sent["data"]["name"] == "Ada Example" and sent["data"]["age"] == 36
     assert len(sent["data"]) == 9
 

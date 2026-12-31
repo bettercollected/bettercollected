@@ -21,7 +21,7 @@ from backend.config import settings
 from backend.jobs import tasks
 from tests.app.registration.helpers import ANSWERS, publish, submit
 from tests.app.registration.tls_server import PUBLIC_ADDRESS
-from tests.app.webhooks.helpers import URL, hostnames, logs_of, make_webhook
+from tests.app.webhooks.helpers import ENVELOPE, URL, hostnames, logs_of, make_webhook
 
 pytestmark = pytest.mark.asyncio
 
@@ -89,7 +89,7 @@ async def test_the_job_sends_only_the_mapped_questions_signed(setup, lines):
     assert outcome.status == "delivered"
     (request,) = setup.tls.requests
     sent = json.loads(request.body)
-    assert list(sent) == ["event", "delivery_id", "form_id", "response_id", "submitted_at", "data"]
+    assert list(sent) == ENVELOPE
     assert sent["event"] == "submission" and sent["delivery_id"] == str(log.id)
     assert sent["form_id"] == setup.form.form_id and sent["response_id"] == response.response_id
     assert list(sent["data"]) == ["name", "age", "colours", "people"]
