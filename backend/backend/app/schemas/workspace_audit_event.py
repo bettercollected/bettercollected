@@ -218,10 +218,11 @@ SETTINGS_EVENTS = (
     CAPTCHA_SETTING_CHANGED,
     APP_THEME_CHANGED,
 )
-# a form's integrations (email actions and the case-system registration): the
-# action, service or form, never an address, a URL, a template, a name or a
-# secret. ``changed`` lists which parts of the configuration changed, by a fixed
-# vocabulary (``AUTOMATION_PARTS``), never their old or new content.
+# a form's integrations (email actions, the case-system registration) and the
+# webhook destinations its workspace keeps: the action, service, destination or
+# form, never an address, a URL, a template, a name or a secret. ``changed``
+# lists which parts of the configuration changed, by a fixed vocabulary
+# (``AUTOMATION_PARTS``), never their old or new content.
 EMAIL_ACTION_CREATED = "email_action_created"
 EMAIL_ACTION_UPDATED = "email_action_updated"
 EMAIL_ACTION_ENABLED = "email_action_enabled"
@@ -233,6 +234,9 @@ REGISTRATION_SERVICE_DELETED = "registration_service_deleted"
 FORM_REGISTRATION_ENABLED = "form_registration_enabled"
 FORM_REGISTRATION_DISABLED = "form_registration_disabled"
 FORM_REGISTRATION_CHANGED = "form_registration_changed"
+WEBHOOK_DESTINATION_CREATED = "webhook_destination_created"
+WEBHOOK_DESTINATION_UPDATED = "webhook_destination_updated"
+WEBHOOK_DESTINATION_DELETED = "webhook_destination_deleted"
 AUTOMATION_EVENTS = (
     EMAIL_ACTION_CREATED,
     EMAIL_ACTION_UPDATED,
@@ -245,6 +249,9 @@ AUTOMATION_EVENTS = (
     FORM_REGISTRATION_ENABLED,
     FORM_REGISTRATION_DISABLED,
     FORM_REGISTRATION_CHANGED,
+    WEBHOOK_DESTINATION_CREATED,
+    WEBHOOK_DESTINATION_UPDATED,
+    WEBHOOK_DESTINATION_DELETED,
 )
 # the parts a ``changed`` list may name (anything else is dropped at write time)
 AUTOMATION_PARTS = (
@@ -266,6 +273,9 @@ AUTOMATION_PARTS = (
     "variables",
     "object_type",
     "reference_path",
+    # webhook destinations
+    "url",
+    "previous_secrets",
     # saved report views
     "scope",
     "definition",
@@ -415,8 +425,9 @@ class WorkspaceAuditEventDocument(Record):
     # APP_THEME_CHANGED: the theme now and the one it replaced (enum values)
     app_theme: Optional[str] = None
     previous_app_theme: Optional[str] = None
-    # AUTOMATION_EVENTS: the email action or case-system service (ids), and
-    # which parts of the configuration changed (``AUTOMATION_PARTS``)
+    # AUTOMATION_EVENTS: the email action, case-system service or webhook
+    # destination (ids), and which parts of the configuration changed
+    # (``AUTOMATION_PARTS``)
     # OAUTH_EVENTS: the grant, its client and scopes, the AI apps rule
     grant_id: Optional[str] = None
     client_id: Optional[str] = None
@@ -425,6 +436,7 @@ class WorkspaceAuditEventDocument(Record):
     previous_ai_apps: Optional[str] = None
     action_id: Optional[str] = None
     service_id: Optional[str] = None
+    destination_id: Optional[str] = None
     changed: Optional[List[str]] = None
     # REPORT_VIEW_*: the saved report view (its id) and its scope (``private`` /
     # ``form``); which parts of an update changed is ``changed``

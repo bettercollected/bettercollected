@@ -9,6 +9,13 @@ from fastapi import Depends, Query, Response
 from backend.app.container import container
 from backend.app.router import router
 from backend.app.services.user_service import get_full_user
+from backend.app.services.webhooks.destinations import (
+    DestinationCreatedDto,
+    DestinationCreateDto,
+    DestinationDetailDto,
+    DestinationDto,
+    DestinationUpdateDto,
+)
 from backend.app.services.webhooks.service import (
     AuditDto,
     DeliveryDto,
@@ -47,6 +54,118 @@ class WebhooksRouter(Routable):
             user, Permission.FORM_READ, workspace_id
         )
         return container.webhook_service().status()
+
+    # ------------------------------------------- the workspace's destinations
+
+    @get("/{workspace_id}/webhooks/destinations")
+    async def list_destinations(
+        self, workspace_id: RecordId, user: User = Depends(get_full_user)
+    ) -> List[DestinationDto]:
+        """The addresses the workspace keeps for its forms' webhooks, with the
+        forms that use each."""
+        return await container.webhook_destination_service().list_destinations(
+            workspace_id, user
+        )
+
+    @post(
+        "/{workspace_id}/webhooks/destinations",
+        status_code=HTTPStatus.CREATED,
+        responses={
+            409: {"description": "Another destination has this name (name_taken)."},
+            422: {
+                "description": "webhooks_off, invalid_name, invalid_url, not_https, "
+                "not_allowed, unreachable, invalid_secret, too_many_destinations"
+            },
+        },
+    )
+    async def create_destination(
+        self,
+        workspace_id: RecordId,
+        request: DestinationCreateDto,
+        user: User = Depends(get_full_user),
+    ) -> Union[DestinationCreatedDto, DestinationDto]:
+        """The answer has the secret only when it was generated here."""
+        return await container.webhook_destination_service().create_destination(
+            workspace_id, request, user
+        )
+
+    @get("/{workspace_id}/webhooks/destinations/{destination_id}")
+    async def get_destination(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        user: User = Depends(get_full_user),
+    ) -> DestinationDetailDto:
+        """One destination with its address (to edit it)."""
+        return await container.webhook_destination_service().get_destination(
+            workspace_id, destination_id, user
+        )
+
+    @patch(
+        "/{workspace_id}/webhooks/destinations/{destination_id}",
+        responses={
+            409: {"description": "Another destination has this name (name_taken)."},
+            503: {"description": "The change could not be recorded (audit_unavailable)."},
+        },
+    )
+    async def update_destination(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        request: DestinationUpdateDto,
+        user: User = Depends(get_full_user),
+    ) -> DestinationDto:
+        """A new address or secret holds for every form that uses it."""
+        return await container.webhook_destination_service().update_destination(
+            workspace_id, destination_id, request, user
+        )
+
+    @post("/{workspace_id}/webhooks/destinations/{destination_id}/rotate-secret")
+    async def rotate_destination_secret(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        user: User = Depends(get_full_user),
+    ) -> DestinationCreatedDto:
+        """A new secret, shown once. The one before still counts for 24 hours."""
+        return await container.webhook_destination_service().rotate_secret(
+            workspace_id, destination_id, user
+        )
+
+    @post("/{workspace_id}/webhooks/destinations/{destination_id}/stop-old-secrets")
+    async def stop_old_destination_secrets(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        user: User = Depends(get_full_user),
+    ) -> DestinationDto:
+        """From now on only the secret in use counts."""
+        return await container.webhook_destination_service().stop_old_secrets(
+            workspace_id, destination_id, user
+        )
+
+    @delete(
+        "/{workspace_id}/webhooks/destinations/{destination_id}",
+        status_code=HTTPStatus.NO_CONTENT,
+        responses={
+            409: {
+                "description": "Forms still use it (destination_in_use); ``forms`` "
+                "names them."
+            }
+        },
+    )
+    async def delete_destination(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        user: User = Depends(get_full_user),
+    ) -> Response:
+        await container.webhook_destination_service().delete_destination(
+            workspace_id, destination_id, user
+        )
+        return Response(status_code=HTTPStatus.NO_CONTENT)
+
+    # ------------------------------------------------------ a form's webhooks
 
     @get("/{workspace_id}/forms/{form_id}/webhooks")
     async def list_webhooks(

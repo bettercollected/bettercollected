@@ -3056,6 +3056,8 @@
       "variables": "variabelen",
       "object_type": "objecttype",
       "reference_path": "referentiepad",
+      "url": "adres",
+      "previous_secrets": "oud geheim gestopt",
       "scope": "wie het kan openen",
       "definition": "kaarten en filters"
     },
@@ -3230,6 +3232,9 @@
       "FORM_REGISTRATION_ENABLED": "{{actor}} zette het doorsturen van de inzendingen van {{form}} naar een zaaksysteem aan.",
       "FORM_REGISTRATION_CHANGED": "{{actor}} wijzigde hoe {{form}} inzendingen naar een zaaksysteem stuurt.",
       "FORM_REGISTRATION_DISABLED": "{{actor}} zette het doorsturen van de inzendingen van {{form}} naar een zaaksysteem uit.",
+      "WEBHOOK_DESTINATION_CREATED": "{{actor}} voegde een webhookbestemming toe.",
+      "WEBHOOK_DESTINATION_UPDATED": "{{actor}} wijzigde een webhookbestemming.",
+      "WEBHOOK_DESTINATION_DELETED": "{{actor}} verwijderde een webhookbestemming.",
       "TOTP_POLICY_CHANGED": "{{actor}} wijzigde de regel voor de authenticator-app van leden.",
       "TOTP_POLICY_CHANGED_ON": "{{actor}} verplicht nu een authenticator-app voor leden.",
       "TOTP_POLICY_CHANGED_OFF": "{{actor}} verplicht geen authenticator-app meer.",

@@ -1,8 +1,9 @@
 """Who may do what with webhooks, for every workspace role (the permission
 matrix of docs/enterprise-access-model.md, restricted to these endpoints):
 
-- the webhooks themselves, their questions, the secret, the test event:
-  workspace.manage (owners and admins) - they send answers to a third party;
+- the webhooks themselves, their questions, the secret, the test event, and the
+  destinations of the workspace: workspace.manage (owners and admins) - they
+  send answers to a third party;
 - the delivery log and the change history: form.edit or audit.read (editors,
   admins, owners and the privacy officer, who never reads answers);
 - the status read: any member.
@@ -27,7 +28,7 @@ from tests.app.controllers.test_permission_matrix import (
     _cookies,
 )
 from tests.app.registration.helpers import publish
-from tests.app.webhooks.helpers import make_webhook
+from tests.app.webhooks.helpers import make_destination, make_webhook
 
 pytestmark = pytest.mark.asyncio
 P = Permission
@@ -45,9 +46,15 @@ class Case:
 
 W = "/api/v1/workspaces/{ws}"
 F = W + "/forms/{form}"
+D = W + "/webhooks/destinations"
 MANAGE = ROLES_WITH[P.WORKSPACE_MANAGE]
 STAFF = ROLES_WITH[P.FORM_EDIT] | ROLES_WITH[P.AUDIT_READ]
 NEW = {"json": {"url": "https://case.example.org/new", "fields": [{"source": "name"}]}}
+
+
+def name(value):
+    return lambda c: {"json": {"name": value, "url": "https://case.example.org/d"}}
+
 
 CASES = [
     Case("status", "GET", W + "/webhooks/status", None),
@@ -71,6 +78,20 @@ CASES = [
     Case("deliveries.other_form", "GET", W + "/forms/{other_form}/webhooks/deliveries", STAFF, ok=404),
     Case("stop", "POST", F + "/webhooks/{hook}/stop-old-secrets", MANAGE),
     Case("stop.other", "POST", F + "/webhooks/{other_hook}/stop-old-secrets", MANAGE, ok=404),
+    # the workspace's destinations
+    Case("destinations", "GET", D, MANAGE),
+    Case("destination", "GET", D + "/{shared}", MANAGE),
+    Case("destination.create", "POST", D, MANAGE, name("New"), ok=201),
+    Case("destination.update", "PATCH", D + "/{shared}", MANAGE, name("Changed")),
+    Case("destination.rotate", "POST", D + "/{shared}/rotate-secret", MANAGE),
+    Case("destination.stop", "POST", D + "/{shared}/stop-old-secrets", MANAGE),
+    Case("destination.delete", "DELETE", D + "/{shared}", MANAGE, ok=204),
+    # another workspace's destination is not there, whatever is asked of it
+    Case("destination.other", "GET", D + "/{other_shared}", MANAGE, ok=404),
+    Case("destination.other.update", "PATCH", D + "/{other_shared}", MANAGE, name("Mine"), ok=404),
+    Case("destination.other.rotate", "POST", D + "/{other_shared}/rotate-secret", MANAGE, ok=404),
+    Case("destination.other.stop", "POST", D + "/{other_shared}/stop-old-secrets", MANAGE, ok=404),
+    Case("destination.other.delete", "DELETE", D + "/{other_shared}", MANAGE, ok=404),
 ]
 
 
@@ -88,6 +109,8 @@ async def hooks(workspace, workspace_1, webhooks_on, public_dns, memory_jobs, tl
     hook = await make_webhook(workspace, form)
     spare = await make_webhook(workspace, form, ["name"])
     other_hook = await make_webhook(workspace_1, other_form, user=testUser1)
+    shared = await make_destination(workspace)
+    other_shared = await make_destination(workspace_1, user=testUser1)
     return {
         "ws": str(workspace.id),
         "form": form.form_id,
@@ -95,6 +118,8 @@ async def hooks(workspace, workspace_1, webhooks_on, public_dns, memory_jobs, tl
         "hook": hook.id,
         "spare": spare.id,
         "other_hook": other_hook.id,
+        "shared": shared.id,
+        "other_shared": other_shared.id,
     }
 
 

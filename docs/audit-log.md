@@ -44,8 +44,10 @@ email domains, directory sync tokens and group roles, the AI consent, the spam
 check (`captcha_setting_changed`: the workspace default, or one form, with the new
 value), the app theme (`app_theme_changed`: the theme now and the one it replaced,
 `appTheme` and `previousAppTheme`; docs/app-theme.md), the custom
-domain) and `integrations` (email actions and case-system services and
-registrations: created, changed, switched on or off, deleted).
+domain) and `integrations` (email actions, case-system services and
+registrations and the workspace's webhook destinations: created, changed,
+switched on or off, deleted). A form's own webhooks have their own change
+history, next to their deliveries (docs/webhooks.md).
 
 Under `forms` too: `form_copied_out` (a form's structure was copied to
 another workspace or downloaded as a file) and `form_promoted` (a form was copied
@@ -86,6 +88,11 @@ is recorded best effort after the change.
   or being switched off, is best effort. A case-system service shared by forms is
   recorded first when it is changed (its address or secret decides where their
   answers go) and best effort when it is created or deleted (an unused one).
+- A webhook destination shared by forms is recorded first when its address
+  changes: the answers of those forms then go somewhere else. Everything else is
+  best effort, a new secret and stopping the old one included: they are how a
+  leaked secret is put out of use, and the audit store must never stand in the
+  way of that. It cannot be deleted while a form uses it.
 - Directory sync: creating the directory and deleting it are recorded first. A
   delete lifts the directory's own deactivations, so members are enabled again.
   Rotating the token is best effort and written after the change: it is the only

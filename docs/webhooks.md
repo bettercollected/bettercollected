@@ -7,10 +7,10 @@ A form's owners and admins can send the answers of chosen questions to an https 
 
 `WEBHOOKS_ENABLED` (`true` / `false`, default `false`; [settings inventory](settings-inventory.md)). While it is off:
 
-- creating a webhook, switching one on and sending a test event answer **422** `webhooks_off`;
+- creating a webhook or a destination, switching a webhook on and sending a test event answer **422** `webhooks_off`;
 - no submission queues a delivery, the jobs send nothing (a delivery waiting for a retry is parked and queued again when the switch is turned on), and the
   respondent's privacy panel names no destination;
-- everything else still answers: the list and detail reads, edits that do not switch one on, switching one off, deleting, rotating a secret, the delivery log and the change history. Saved webhooks and the log stay as they are.
+- everything else still answers: the list and detail reads, edits that do not switch one on, switching one off, deleting, rotating a secret, the delivery log and the change history. Saved webhooks, destinations and the log stay as they are.
 
 ## What a webhook is
 
@@ -18,20 +18,31 @@ One webhook belongs to one form (at most 5 per form). It has:
 
 | Part | Rule |
 |---|---|
-| Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook and its purpose). Only the host is kept in clear. The list shows the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
+| Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook or destination it belongs to, and its purpose). Only the host is kept in clear. The lists show the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
 | Questions | Which questions are sent and the name each gets in the body (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, unique). Hidden fields can be sent too. File questions cannot (webhooks never carry files); calculated values can; a repeating group is one list. A multiple choice answer is a list of the chosen options' texts. The newer question types are sent too, in the shape the public API answers them in (see [Values](#values)). |
-| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
+| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook or destination). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
 | Condition | Optional: it runs only when a condition on the answers holds, built in the form's logic conditions and evaluated by the server when the submission is queued (see [email actions](email-actions.md#conditions)). One that does not hold writes a `cancelled` log row (`condition_not_met`) and queues nothing. |
 | On or off | A switched-off webhook sends nothing; a test event may still be sent to it. |
 
-Permissions: configuring, reading the list, rotating the secret and sending a test need `workspace.manage` (owners and admins), because the answers leave
-the system. Reading the delivery log and the change history needs `form.edit` or `audit.read` (editors, admins, owners and the privacy officer, who never reads
+Permissions: configuring, reading the list, rotating the secret, sending a test and everything about destinations need `workspace.manage` (owners and
+admins), because the answers leave the system. Reading the delivery log and the change history needs `form.edit` or `audit.read` (editors, admins, owners and the privacy officer, who never reads
 answers).
+
+## Destinations of the workspace
+
+A workspace whose forms send to one system can keep that system's address and signing secret once, as a **destination**: a name (1 to 100 characters, unique in
+the workspace), an https address and one signing secret, at most 50 per workspace.
+
+- **One in use cannot be deleted:** 409 `destination_in_use`, with the forms (`forms: [{formId, title}]`).
+- Its address follows the same rules as that of a webhook, and is checked and sealed in the same way.
+
+Creating, changing and deleting a destination is recorded in the workspace's [audit log](audit-log.md): its id and the names of what changed (`name`, `url`,
+`secret`, `previous_secrets`), never a value.
 
 ## Replacing a secret
 
-A receiver that still has the old secret is not cut off. After a webhook's secret is rotated or another one is entered, the one before keeps working for
-**24 hours**:
+A receiver that still has the old secret is not cut off. After a secret of a webhook or a destination is rotated, or another one is entered, the one before
+keeps working for **24 hours**:
 
 - Every delivery is signed with the **new** secret. When the receiver refuses it (a 4xx other than 408 and 429), the same delivery (same id, same body) is sent
   again at once, signed with the old one.
@@ -201,7 +212,8 @@ Rows are kept **30 days**; a job on the `webhooks` queue deletes older ones dail
 form's settings tab has a "Deliveries" view of the log (English and Dutch) for people who may read it.
 
 Changes to a form's webhooks (created, updated with the **names** of what changed, switched on or off, secret rotated, deleted) are recorded with who and when,
-never with values, addresses or secrets, and shown as "Changes" next to the deliveries.
+never with values, addresses or secrets, and shown as "Changes" next to the deliveries. Changes to a destination are in the workspace's
+[audit log](audit-log.md).
 
 ## Privacy panel
 
@@ -220,8 +232,8 @@ address, by **host name** only, and that deleting a response here does not delet
 
 ## Limits and abuse
 
-- 5 webhooks per form; 100 questions per webhook; bodies up to 1 MB.
-- Test events: 5 per webhook and 20 per workspace per minute, so one webhook cannot use up the workspace's budget; address checks (create, address edits, switching on, each of which resolves the name): 30 per workspace per minute, so the
+- 5 webhooks per form; 50 destinations per workspace; 100 questions per webhook; bodies up to 1 MB.
+- Test events: 5 per webhook and 20 per workspace per minute, so one webhook cannot use up the workspace's budget; address checks (create, address edits, switching on, each of which resolves the name; webhooks and destinations together): 30 per workspace per minute, so the
   answers "not public" / "does not resolve" cannot be used to probe names in bulk (429 `rate_limited` with `Retry-After`).
 - Deliveries are signed when they are sent, so one that was queued before a secret was replaced is signed with the new one. The extra requests of the 24 hours
   after that ([Replacing a secret](#replacing-a-secret)) follow a refusal only, never a timeout or a 5xx: one per old secret that still counts, and one with the
@@ -249,5 +261,12 @@ address, by **host name** only, and that deleting a response here does not delet
 | `POST .../webhooks/{id}/test` | queues a real, signed delivery of sample data; returns its log row |
 | `GET .../webhooks/deliveries?status=&limit=&offset=` | the delivery log |
 | `GET .../webhooks/audit` | the change history |
+| `GET /workspaces/{ws}/webhooks/destinations` | the destinations: name, host, the `forms` that use each, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses); `workspace.manage`, like every route below |
+| `POST .../webhooks/destinations` | `{name, url, secret?}` -> 201, with `secret` (once) when none was given; 409 `name_taken` |
+| `GET .../webhooks/destinations/{id}` | one with its address opened (to edit it) |
+| `PATCH .../webhooks/destinations/{id}` | `{name?, url?, secret?}` |
+| `POST .../webhooks/destinations/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours |
+| `POST .../webhooks/destinations/{id}/stop-old-secrets` | ends that at once |
+| `DELETE .../webhooks/destinations/{id}` | 204, or 409 `destination_in_use` with the `forms` |
 
 Not (yet) on the public API or the MCP server.

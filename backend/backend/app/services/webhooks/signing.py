@@ -1,5 +1,5 @@
-"""The signing secret of a webhook: generated or entered, and replaced without
-cutting off its receiver.
+"""The signing secret of a webhook or of a workspace destination: generated or
+entered, and replaced without cutting off its receiver.
 
 For 24 hours after a change both secrets count. A delivery is signed with the
 new one; when the receiver refuses it, the job sends it again signed with the
@@ -17,9 +17,13 @@ import datetime as dt
 import re
 import secrets as token
 from http import HTTPStatus
-from typing import List, Optional
+from typing import List, Optional, Union
 
-from backend.app.schemas.webhook import FormWebhookDocument, PreviousSecret
+from backend.app.schemas.webhook import (
+    FormWebhookDocument,
+    PreviousSecret,
+    WebhookDestinationDocument,
+)
 from backend.app.services.registration.secrets import seal
 from backend.app.services.webhooks.checks import refused
 
@@ -31,6 +35,8 @@ OVERLAP = dt.timedelta(hours=24)
 MAX_PREVIOUS = 3
 # an entered secret is visible ASCII: both sides then sign with the same bytes
 _ENTERED = re.compile(r"[\x21-\x7e]{24,256}")
+
+Holder = Union[FormWebhookDocument, WebhookDestinationDocument]
 
 
 def new_secret() -> str:
@@ -51,7 +57,7 @@ def entered(secret: Optional[str]) -> Optional[str]:
     return secret
 
 
-def retire(holder: FormWebhookDocument, now: dt.datetime) -> None:
+def retire(holder: Holder, now: dt.datetime) -> None:
     """Take the secret in use out of use: it still counts for ``OVERLAP``."""
     kept = [p for p in holder.previous_secrets if p.until > now]
     if holder.secret_sealed:
@@ -66,9 +72,7 @@ def retire(holder: FormWebhookDocument, now: dt.datetime) -> None:
     holder.secret_set_at = None
 
 
-def replace(
-    holder: FormWebhookDocument, crypto, secret: str, now: dt.datetime
-) -> None:
+def replace(holder: Holder, crypto, secret: str, now: dt.datetime) -> None:
     """Give it ``secret``; the one it had still counts for ``OVERLAP``. When the
     address changes too, call this first: the old secret belongs to the old one."""
     retire(holder, now)
@@ -76,16 +80,12 @@ def replace(
     holder.secret_set_at = now
 
 
-def still_valid(
-    holder: FormWebhookDocument, host: str, now: dt.datetime
-) -> List[PreviousSecret]:
+def still_valid(holder: Holder, host: str, now: dt.datetime) -> List[PreviousSecret]:
     """Its replaced secrets that still sign for ``host``, newest first."""
     return [p for p in holder.previous_secrets if p.until > now and p.host == host]
 
 
-def valid_until(
-    holder: FormWebhookDocument, host: str, now: dt.datetime
-) -> Optional[dt.datetime]:
+def valid_until(holder: Holder, host: str, now: dt.datetime) -> Optional[dt.datetime]:
     """Until when a replaced secret still counts, None when only the one in use
     does."""
     return max((p.until for p in still_valid(holder, host, now)), default=None)
