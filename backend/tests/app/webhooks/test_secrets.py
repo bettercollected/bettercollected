@@ -638,6 +638,11 @@ async def test_an_empty_secret_or_the_same_one_changes_nothing(world):
     [
         "x" * 23,
         "x" * 257,
+        # long enough, and guessed offline from one signed delivery
+        "x" * 24,
+        "passwordpasswordpassword",
+        "passwordpasswordpasswordpass",
+        "abcdefghabcdefghabcdefgh",
         "has a space in the middle of it",
         "ends-with-a-line-break-012345\n",
         "a-letter-outside-ascii-é-01234567",
@@ -686,7 +691,12 @@ async def test_a_request_that_does_not_fit_is_refused_without_repeating_the_secr
 
 
 @pytest.mark.parametrize(
-    "secret", ["x" * 24, "x" * 256, "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"]
+    "secret",
+    [
+        "k3Y9-qL2_vZ8+wR5!mN7@tP4",
+        "".join(chr(0x21 + (i * 37 + (i >> 3)) % 94) for i in range(256)),
+        "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~",
+    ],
 )
 async def test_every_other_visible_character_is_fine(world, secret):
     await update(world, secret=secret)

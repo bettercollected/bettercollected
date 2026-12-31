@@ -931,9 +931,9 @@
       "VERIFY": "Every delivery carries an X-Bettercollected-Signature header: an HMAC-SHA256 of the timestamp, a dot and the exact body, made with this secret. Check it, and refuse old timestamps.",
       "DONE": "I have saved the secret",
       "OWN": "Signing secret (optional)",
-      "OWN_HINT_NEW": "Leave this empty and we create one, shown once after saving. To use a secret of your own, enter 24 to 256 letters, digits and symbols, without spaces.",
-      "OWN_HINT_REPLACE": "24 to 256 letters, digits and symbols, without spaces. The present secret keeps working for 24 hours after you save. Leave this empty to keep using it.",
-      "OWN_HINT_ELSEWHERE": "24 to 256 letters, digits and symbols, without spaces. Only this secret counts at the new address, so give it to the system there before you save. Leave this empty to keep using the present one.",
+      "OWN_HINT_NEW": "Leave this empty and we create one, shown once after saving. To use a secret of your own, enter 24 to 256 letters, digits and symbols, without spaces, with at least 8 different characters and no short part repeated.",
+      "OWN_HINT_REPLACE": "24 to 256 letters, digits and symbols, without spaces, with at least 8 different characters and no short part repeated. The present secret keeps working for 24 hours after you save. Leave this empty to keep using it.",
+      "OWN_HINT_ELSEWHERE": "24 to 256 letters, digits and symbols, without spaces, with at least 8 different characters and no short part repeated. Only this secret counts at the new address, so give it to the system there before you save. Leave this empty to keep using the present one.",
       "SET_ON": "Set on {{date}}. It is never shown.",
       "REPLACE": "Enter another secret"
     },
@@ -1021,7 +1021,7 @@
       "format_locked": "Only a legacy format webhook can be switched to the signed format.",
       "format_has_no_fields": "This webhook sends every question. There is nothing to choose.",
       "format_not_signed": "A Slack or Discord webhook has no signing secret.",
-      "invalid_secret": "Use 24 to 256 letters, digits and symbols, without spaces or accents."
+      "invalid_secret": "Use 24 to 256 letters, digits and symbols, without spaces or accents, with at least 8 different characters and no short part repeated."
     },
     "DELIVERIES": {
       "TITLE": "Deliveries",

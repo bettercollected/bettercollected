@@ -687,10 +687,10 @@ describe('a signing secret of your own', () => {
         expect(container.innerHTML).not.toContain(OWN);
     });
 
-    it.each(['too-short', 'has a space in the middle of it', 'met-een-accént-erin-12345', 'x'.repeat(257)])('is refused here already when the server would: %s', (secret) => {
+    it.each(['too-short', 'has a space in the middle of it', 'met-een-accént-erin-12345', 'x'.repeat(257), 'passwordpasswordpassword'])('is refused here already when the server would: %s', (secret) => {
         render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
         startAdding(secret);
-        expect(screen.getByText('Use 24 to 256 letters, digits and symbols, without spaces or accents.')).toBeInTheDocument();
+        expect(screen.getByText('Use 24 to 256 letters, digits and symbols, without spaces or accents, with at least 8 different characters and no short part repeated.')).toBeInTheDocument();
         expect(screen.getByLabelText('Signing secret (optional)')).toHaveFocus();
         // nothing was cut off on the way in
         expect(screen.getByLabelText('Signing secret (optional)')).toHaveValue(secret);

@@ -31,6 +31,21 @@ OVERLAP = dt.timedelta(hours=24)
 MAX_PREVIOUS = 3
 # an entered secret is visible ASCII: both sides then sign with the same bytes
 _ENTERED = re.compile(r"[\x21-\x7e]{24,256}")
+# and not trivially guessable: with one captured delivery and its signature, a
+# secret such as "aaaa..." or "passwordpassword..." is found offline and lets
+# anyone sign deliveries. Random keys (hex, base64, a generated one) pass easily.
+_MIN_DISTINCT = 8
+
+
+def _weak(secret: str) -> bool:
+    """Too few different characters, or one shorter piece repeated."""
+    if len(set(secret)) < _MIN_DISTINCT:
+        return True
+    # a piece at most half as long, said over and over (the last time perhaps
+    # cut short): "passwordpasswordpassw" has period 8
+    return any(
+        secret[period:] == secret[:-period] for period in range(1, len(secret) // 2 + 1)
+    )
 
 
 def new_secret() -> str:
@@ -42,11 +57,12 @@ def entered(secret: Optional[str]) -> Optional[str]:
     not by the request model, whose error would name the value."""
     if not secret:
         return None
-    if not _ENTERED.fullmatch(secret):
+    if not _ENTERED.fullmatch(secret) or _weak(secret):
         raise refused(
             HTTPStatus.UNPROCESSABLE_ENTITY,
             "invalid_secret",
-            "A secret has 24 to 256 letters, digits or symbols, without spaces.",
+            "A secret has 24 to 256 letters, digits or symbols, without spaces, "
+            "with at least 8 different characters and no part repeated over and over.",
         )
     return secret
 
