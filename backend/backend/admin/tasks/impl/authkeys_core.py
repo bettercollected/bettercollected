@@ -15,6 +15,8 @@ target                   table                                      path in ``do
 ``form_webhooks``        ``app.form_webhooks``                      ``url_sealed``,
                                                                     ``secret_sealed``,
                                                                     ``previous_secrets[].sealed``
+``workspace_webhook_     ``app.workspace_webhook_destinations``     the same three
+destinations``
 ``user_totp_factors``    ``app.user_totp_factors``                  ``secret_sealed``
 =======================  =========================================  ==========================
 
@@ -109,9 +111,9 @@ def _fields(*names: str) -> Callable[[Dict[str, Any]], List[Tuple[Path, str]]]:
 
 
 def _signing_values(doc: Dict[str, Any]) -> List[Tuple[Path, str]]:
-    """A form's webhook: its address, its signing secret, and
-    ``previous_secrets``: [{sealed, host, until}], the ones it replaced that
-    still count for a day."""
+    """A form's webhook or a workspace's webhook destination: its address, its
+    signing secret, and ``previous_secrets``: [{sealed, host, until}], the ones
+    it replaced that still count for a day."""
     found = _fields("url_sealed", "secret_sealed")(doc)
     items = doc.get("previous_secrets")
     for index, item in enumerate(items if isinstance(items, list) else []):
@@ -122,6 +124,9 @@ def _signing_values(doc: Dict[str, Any]) -> List[Tuple[Path, str]]:
 
 
 _HAS_SECRETS = "jsonb_typeof(doc -> 'secrets') IN ('object', 'array')"
+_HAS_ADDRESS = (
+    "(doc ->> 'url_sealed' IS NOT NULL OR doc ->> 'secret_sealed' IS NOT NULL)"
+)
 TARGETS: Dict[str, Target] = {
     t.name: t
     for t in (
@@ -137,10 +142,10 @@ TARGETS: Dict[str, Target] = {
             "registration_services", "app", "registration_services",
             "doc ->> 'secret_sealed' IS NOT NULL", _fields("secret_sealed"),
         ),
+        Target("form_webhooks", "app", "form_webhooks", _HAS_ADDRESS, _signing_values),
         Target(
-            "form_webhooks", "app", "form_webhooks",
-            "(doc ->> 'url_sealed' IS NOT NULL OR doc ->> 'secret_sealed' IS NOT NULL)",
-            _signing_values,
+            "workspace_webhook_destinations", "app", "workspace_webhook_destinations",
+            _HAS_ADDRESS, _signing_values,
         ),
         # the shared secret of an account's authenticator app: its envelope binds
         # it to the account and the factor, which a re-encryption keeps

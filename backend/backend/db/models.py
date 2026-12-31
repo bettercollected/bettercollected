@@ -742,7 +742,27 @@ class FormWebhookRow(Base, BaseRow):
     __tablename__ = "form_webhooks"
     workspace_id = S.text("workspace_id")
     form_id = S.text("form_id")
-    __table_args__ = (Index(None, "workspace_id", "form_id"),)
+    # the workspace destination it sends to (revision 0043)
+    destination_id = S.text("destination_id")
+    __table_args__ = (
+        Index(None, "workspace_id", "form_id"),
+        Index(None, "destination_id"),
+    )
+
+
+class WebhookDestinationRow(Base, BaseRow):
+    __tablename__ = "workspace_webhook_destinations"
+    workspace_id = S.text("workspace_id")
+    name_key = S.text("name_key")
+    __table_args__ = (
+        # a destination name once per workspace (revision 0043)
+        Index(
+            "uq_workspace_webhook_destinations_name",
+            "workspace_id",
+            "name_key",
+            unique=True,
+        ),
+    )
 
 
 class FormEmailActionRow(Base, BaseRow):

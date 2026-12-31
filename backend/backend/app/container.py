@@ -96,6 +96,7 @@ from backend.app.repositories.postgres.webhooks import (
     PostgresActionLogRepository,
     PostgresFormWebhookRepository,
     PostgresWebhookAuditRepository,
+    PostgresWebhookDestinationRepository,
 )
 from backend.app.repositories.postgres.registration import (
     PostgresFormRegistrationRepository,
@@ -336,6 +337,9 @@ class AppContainer(containers.DeclarativeContainer):
     )
     form_webhook_repo: PostgresFormWebhookRepository = providers.Singleton(
         PostgresFormWebhookRepository, pg_sessionmaker
+    )
+    webhook_destination_repo: PostgresWebhookDestinationRepository = providers.Singleton(
+        PostgresWebhookDestinationRepository, pg_sessionmaker
     )
     form_email_action_repo: PostgresFormEmailActionRepository = providers.Singleton(
         PostgresFormEmailActionRepository, pg_sessionmaker
@@ -838,6 +842,7 @@ class AppContainer(containers.DeclarativeContainer):
         WebhookService,
         authorization_service=authorization_service,
         webhook_repo=form_webhook_repo,
+        destination_repo=webhook_destination_repo,
         log_repo=action_log_repo,
         audit_repo=webhook_audit_repo,
         workspace_form_repo=workspace_form_repo,

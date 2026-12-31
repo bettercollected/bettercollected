@@ -294,6 +294,7 @@ class WebhookService:
         *,
         authorization_service,
         webhook_repo,
+        destination_repo,
         log_repo,
         audit_repo,
         workspace_form_repo,
@@ -307,6 +308,7 @@ class WebhookService:
     ):
         self._authorization = authorization_service
         self._webhooks = webhook_repo
+        self._destinations = destination_repo
         # what a webhook sends to and signs with is opened there, nowhere else
         self._targets = WebhookTargets(crypto, lambda: self._clock())
         self._logs = log_repo
@@ -753,6 +755,7 @@ class WebhookService:
         now = self._clock()
         deleted = await self._logs.purge_before(now - LOG_RETENTION)
         dropped = await self._webhooks.drop_expired_secrets(now)
+        dropped += await self._destinations.drop_expired_secrets(now)
         if dropped:
             logger.info("replaced webhook secrets dropped: {}", dropped)
         return deleted
@@ -1327,5 +1330,6 @@ class WebhookService:
 
     async def delete_for_workspaces(self, workspace_ids: List[RecordId]) -> None:
         await self._webhooks.delete_by_workspace_ids(workspace_ids)
+        await self._destinations.delete_by_workspace_ids(workspace_ids)
         await self._logs.delete_by_workspace_ids(workspace_ids)
         await self._audit.delete_by_workspace_ids(workspace_ids)

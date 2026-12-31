@@ -121,6 +121,8 @@ NO_DOCUMENT_CLASS = {
     "oauth_grants",
     "oauth_codes",
     "oauth_tokens",
+    # and the addresses a workspace keeps for its forms' webhooks
+    "workspace_webhook_destinations",
 }
 
 # The document classes, all on ``Record`` (every group is served from Postgres

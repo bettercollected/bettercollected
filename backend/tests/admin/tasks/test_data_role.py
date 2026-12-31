@@ -59,6 +59,7 @@ SEALED_TABLES = (
     "scim_directories",
     "registration_services",
     "form_webhooks",
+    "workspace_webhook_destinations",
     "user_totp_factors",
     # the previous values of response edits, sealed with the response keyset (keyset.*)
     "response_revisions",
@@ -366,6 +367,7 @@ APP_DENIED = [
     # the sealed-value tables: their documents only, never another column
     "SELECT form_id FROM app.forms",
     "SELECT created_at FROM app.form_webhooks",
+    "SELECT name_key FROM app.workspace_webhook_destinations",
     "SELECT created_at FROM app.user_totp_factors",
     "SELECT code_hash FROM app.user_recovery_codes",
     "UPDATE app.user_totp_factors SET updated_at = now()",

@@ -75,8 +75,8 @@ def test_upgrade_creates_the_three_tables_and_downgrade_removes_only_them(scratc
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == NEW
     # exactly what the models declare, but for what a later revision adds (0038:
     # the audit log reader's columns and indexes; 0039: the directory group links; 0040: the saved report views;
-    # 0041: the spam check's counts; 0042: the MCP OAuth tables)
-    later = ("workspace_audit_events", "scim_group_team_links", "scim_users", "form_report_views", "captcha_daily_counts", "oauth_")
+    # 0041: the spam check's counts; 0042: the MCP OAuth tables; 0043: the webhook destinations)
+    later = ("workspace_audit_events", "scim_group_team_links", "scim_users", "form_report_views", "captcha_daily_counts", "oauth_", "webhook_destinations", "destination_id")
     assert [
         d for d in asyncio.run(_diff(scratch_url)) if not any(t in repr(d) for t in later)
     ] == []
