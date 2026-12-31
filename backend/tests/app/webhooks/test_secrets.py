@@ -20,6 +20,7 @@ from tests.app.controllers.data import testUser
 from tests.app.controllers.test_permission_matrix import _cookies
 from tests.app.registration.helpers import publish, submit
 from tests.app.webhooks.helpers import (
+    URL,
     knows,
     logs_of,
     make_webhook,
@@ -180,6 +181,23 @@ async def test_stopping_ends_the_old_secret_at_once(world):
     ]
 
 
+async def test_stopping_during_a_rotation_stops_the_secret_it_replaced(world):
+    """The stop is decided on the row as it is stored, not on a copy read
+    before a colleague's rotation: the secret just replaced stops too."""
+    await rotate(world)
+    replaced = (await stored(world)).previous_secrets
+    await stop(world)
+    assert (await stored(world)).previous_secrets == []
+
+    def rotated(document):
+        document.previous_secrets = replaced
+
+    await meanwhile(
+        container.form_webhook_repo(), world.hook.id, rotated, lambda: stop(world)
+    )
+    assert (await stored(world)).previous_secrets == []
+
+
 async def test_a_new_secret_that_got_lost_can_be_replaced_again(world):
     """Rotated twice: the receiver, which has neither, is not cut off."""
     lost = await rotate(world)
@@ -243,6 +261,17 @@ async def test_only_a_refusal_is_answered_with_the_old_secret(world, status):
     outcome, row = await deliver(world)
     assert (outcome.status, outcome.retry) == ("retrying", True)
     assert row.last_http_status == status and len(world.tls.requests) == 1
+
+
+@pytest.mark.parametrize("status", [400, 404, 410, 413, 422])
+async def test_a_refusal_of_the_request_itself_is_not_asked_again(world, status):
+    """Only a refused signature (401, 403) is worth an old secret: another 4xx
+    is about the body, which the old secret would only send again."""
+    await rotate(world)
+    world.tls.script.answers = [(status, {}, b"")]
+    _outcome, row = await deliver(world)
+    assert row.last_http_status == status and len(world.tls.requests) == 1
+    assert row.previous_secret_used is False
 
 
 async def test_a_receiver_that_fails_on_the_old_secret_is_tried_again_later(world):
@@ -685,3 +714,64 @@ async def test_only_a_generated_secret_is_in_an_answer(client: AsyncClient, worl
     assert await secret_in("PATCH", one, {"secret": OWN}) == "no such key"
     assert (await secret_in("POST", f"{one}/rotate-secret")).startswith("whsec_")
     assert await secret_in("POST", f"{one}/stop-old-secrets") == "no such key"
+
+
+# ------------------------------------------- what counts as a change, and when
+
+
+def changed_after_reading(monkeypatch, colleague):
+    """``colleague()`` runs right after the edit has read the webhook, before
+    the edit checks its values and writes."""
+    read = service()._webhook_of
+    pending = [colleague]
+
+    async def read_then_colleague(*args):
+        document = await read(*args)
+        if pending:
+            await pending.pop()()  # the colleague's own edit reads normally
+        return document
+
+    monkeypatch.setattr(service(), "_webhook_of", read_then_colleague)
+
+
+async def test_switching_off_counts_even_when_the_copy_read_was_off(world, monkeypatch):
+    """B read the webhook while it was off and sends "off"; meanwhile C switched
+    it on. B's "off" is what is stored, and what B is told."""
+    await update(world, enabled=False)
+    changed_after_reading(monkeypatch, lambda: update(world, enabled=True))
+    answer = await update(world, enabled=False)
+    assert answer.enabled is False
+    assert (await stored(world)).enabled is False
+
+
+async def test_putting_the_address_back_counts_after_a_colleague_changed_it(
+    world, monkeypatch
+):
+    other = "https://other.example.org/hooks/intake"
+    changed_after_reading(monkeypatch, lambda: update(world, url=other))
+    await update(world, url=URL)
+    row = await stored(world)
+    assert service()._targets.url(service()._targets.of(row)) == URL
+
+
+async def test_picking_the_questions_a_colleague_changed_counts(world, monkeypatch):
+    changed_after_reading(
+        monkeypatch, lambda: update(world, fields=[{"source": "age"}])
+    )
+    await update(world, fields=[{"source": "name"}])
+    assert [f.key for f in (await stored(world)).fields] == ["name"]
+
+
+async def test_an_edit_that_changes_nothing_writes_nothing(world, monkeypatch):
+    """Nothing to change on the stored webhook: it is not written, and the
+    answer is the webhook as it is stored, a colleague's change included."""
+    seen = {}
+
+    async def colleague():
+        await update(world, fields=[{"source": "age"}])
+        seen["edited"] = (await stored(world)).updated_at
+
+    changed_after_reading(monkeypatch, colleague)
+    answer = await update(world, enabled=True)
+    assert (await stored(world)).updated_at == seen["edited"]
+    assert [f.source for f in answer.fields] == ["age"]
