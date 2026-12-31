@@ -20,7 +20,7 @@ One webhook belongs to one form (at most 5 per form). It has:
 |---|---|
 | Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook and its purpose). Only the host is kept in clear. The list shows the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
 | Questions | Which questions are sent and the name each gets in the body (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, unique). Hidden fields can be sent too. File questions cannot (webhooks never carry files); calculated values can; a repeating group is one list. A multiple choice answer is a list of the chosen options' texts. The newer question types are sent too, in the shape the public API answers them in (see [Values](#values)). |
-| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
+| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents, at least 8 different characters and no short part repeated, so it cannot be guessed from one signed delivery) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
 | Condition | Optional: it runs only when a condition on the answers holds, built in the form's logic conditions and evaluated by the server when the submission is queued (see [email actions](email-actions.md#conditions)). One that does not hold writes a `cancelled` log row (`condition_not_met`) and queues nothing. |
 | On or off | A switched-off webhook sends nothing; a test event may still be sent to it. |
 
@@ -33,11 +33,12 @@ answers).
 A receiver that still has the old secret is not cut off. After a webhook's secret is rotated or another one is entered, the one before keeps working for
 **24 hours**:
 
-- Every delivery is signed with the **new** secret. When the receiver refuses it (a 4xx other than 408 and 429), the same delivery (same id, same body) is sent
-  again at once, signed with the old one.
+- Every delivery is signed with the **new** secret. When the receiver refuses the signature (**401** or **403**), the same delivery (same id, same body) is
+  sent again at once, signed with the old one. Another 4xx (400, 404, 413, 422 ...) is about the request itself and is not sent again with an old secret;
+  only an address saved meanwhile still gets the delivery.
 - When that is accepted the delivery is `delivered` and the log says so (`previousSecretUsed`): the receiver still has to be given the new secret. When it is
   refused too, the delivery `failed` with the first answer.
-- What the receiver has to do for this: answer a signature it does not accept with a 4xx such as **401**. One that answers 2xx and drops the delivery is taken
+- What the receiver has to do for this: answer a signature it does not accept with **401** or **403**. One that answers 2xx and drops the delivery is taken
   at its word, and after a 5xx or no answer the delivery is tried again later as always, first with the new secret.
 - The last three replaced secrets are kept while their 24 hours run, so a new secret that got lost can simply be replaced again. A replaced secret is only used
   for the host it was used with: at another host it does not count.
@@ -120,7 +121,7 @@ Headers:
 ### Verifying a delivery
 
 Compute the HMAC over the timestamp, a dot and the **exact bytes** received, compare in constant time, and refuse timestamps more than a few minutes old
-(that is what stops a captured request from being replayed). Answer one that does not verify with 401 (or another 4xx): while a secret is being
+(that is what stops a captured request from being replayed). Answer one that does not verify with 401 (or 403): while a secret is being
 [replaced](#replacing-a-secret), that is what makes the old one count.
 
 ```python
