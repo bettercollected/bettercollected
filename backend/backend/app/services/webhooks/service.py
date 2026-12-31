@@ -45,6 +45,7 @@ from backend.app.schemas.webhook import (
     FormWebhookDocument,
     LogStatus,
     WebhookAuditDocument,
+    WebhookDestinationDocument,
     WebhookField,
 )
 from backend.app.services import action_conditions
@@ -660,11 +661,12 @@ class WebhookService:
         workspace_id: RecordId,
         form_id: str,
         webhook_id: str,
-        apply: Callable[[FormWebhookDocument], None],
+        apply: Callable[..., None],
+        with_destination: bool = False,
     ) -> FormWebhookDocument:
         try:
             document = await self._webhooks.change(
-                workspace_id, form_id, webhook_id, apply
+                workspace_id, form_id, webhook_id, apply, with_destination
             )
         except DestinationMissing:
             raise _no_destination()
@@ -757,11 +759,13 @@ class WebhookService:
         changed: List[str] = []
         generated: List[str] = []
         unchanged: List[FormWebhookDocument] = []
-        left = None  # the destination it stops using
-        if document.destination_id and (moves_to or address):
-            left = await self._destinations.get(workspace_id, document.destination_id)
 
-        def apply(stored: FormWebhookDocument) -> None:
+        def apply(
+            stored: FormWebhookDocument,
+            used: Optional[WebhookDestinationDocument],
+        ) -> None:
+            """``used``: the destination the stored webhook uses, as it is
+            stored now (held until this commits)."""
             changed.clear()
             generated.clear()
             if (
@@ -791,8 +795,9 @@ class WebhookService:
                 (moves_to is not None and moves_to != stored.destination_id)
                 or address is not None
             )
-            if leaves and left is not None:
-                signing.leave(stored, left, self._crypto, now)
+            if leaves and used is not None:
+                # the secrets that still count, as they are stored now
+                signing.leave(stored, used, self._crypto, now)
             if moves_to is not None and moves_to != stored.destination_id:
                 signing.retire(stored, now)
                 stored.destination_id = moves_to
@@ -866,7 +871,9 @@ class WebhookService:
             stored.updated_by = str(user.id)
 
         try:
-            document = await self._change(workspace_id, form_id, webhook_id, apply)
+            document = await self._change(
+                workspace_id, form_id, webhook_id, apply, with_destination=True
+            )
         except _Unchanged:
             return await self._dto(unchanged[0])
         if changed == ["enabled"]:
