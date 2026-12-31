@@ -29,7 +29,12 @@ export const ERROR_CODES = [
     'format_locked',
     'format_has_no_fields',
     'format_not_signed',
-    'invalid_secret'
+    'invalid_secret',
+    'invalid_name',
+    'name_taken',
+    'too_many_destinations',
+    'destination_in_use',
+    'audit_unavailable'
 ] as const;
 
 export const DELIVERY_ERROR_CODES = [
@@ -74,7 +79,7 @@ export function errorCodeOf(error: any): string {
 export const errorKey = (code: unknown) => `WEBHOOKS.ERROR.${isKnown(ERROR_CODES, code) ? code : 'unknown'}`;
 
 /**
- * What the form of a webhook says about reading it, or null. It is read again whenever the window gets
+ * What the form of a webhook or a destination says about reading it, or null. It is read again whenever the window gets
  * the focus: once it was read, a failure of that matters only when it is gone, or its address cannot be read any more.
  */
 export function readErrorCode({ data, error }: { data?: unknown; error?: unknown }): string | null {
@@ -83,10 +88,24 @@ export function readErrorCode({ data, error }: { data?: unknown; error?: unknown
     return !data || code === 'not_found' || code === 'url_unreadable' ? code : null;
 }
 
+/** The same on the page of the workspace's destinations, where a few codes are about a destination, not a webhook. */
+export function destinationErrorKey(code: unknown): string {
+    switch (code) {
+        case 'not_found':
+            return 'WEBHOOKS.DESTINATIONS.NOT_FOUND';
+        case 'url_unreadable':
+            return 'WEBHOOKS.DESTINATIONS.URL_UNREADABLE';
+        case 'rate_limited':
+            return 'WEBHOOKS.DESTINATIONS.RATE_LIMITED';
+        default:
+            return errorKey(code);
+    }
+}
+
 export const deliveryErrorKey = (code?: string | null) => `WEBHOOKS.DELIVERIES.ERROR.${isKnown(DELIVERY_ERROR_CODES, code) ? code : 'unknown'}`;
 
 /** Which field of the form a refusal belongs to (so it sits next to it), or null for the form as a whole. */
-export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secret' | null {
+export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secret' | 'name' | null {
     switch (code) {
         case 'invalid_url':
         case 'not_https':
@@ -104,6 +123,9 @@ export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secr
             return 'condition';
         case 'invalid_secret':
             return 'secret';
+        case 'invalid_name':
+        case 'name_taken':
+            return 'name';
         default:
             return null;
     }
@@ -130,6 +152,9 @@ export function urlProblem(value: string): 'empty' | 'not_https' | 'invalid_url'
     if (!parsed.hostname || !parsed.hostname.includes('.') || /^[\d.]+$/.test(parsed.hostname) || parsed.hostname.startsWith('[')) return 'invalid_url';
     return null;
 }
+
+/** The translation key of what is wrong with an address, for the field it was typed in. */
+export const urlProblemKey = (problem: 'empty' | 'not_https' | 'invalid_url') => (problem === 'empty' ? 'WEBHOOKS.EDITOR.URL_EMPTY' : errorKey(problem));
 
 /** The host name of an address that `urlProblem` accepts, as the server shows it: without a dot at the end. */
 export const hostOf = (value: string) => new URL(value.trim()).hostname.replace(/\.+$/, '');

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-/** Of a webhook: when it was last changed, and since when it has its secret. */
+/** Of a webhook or a destination: when it was last changed, and since when it has its secret. */
 interface Holder {
     id: string;
     secretSetAt?: string | null;
@@ -10,7 +10,7 @@ interface Holder {
 interface NewSecret {
     of: Holder;
     value: string;
-    /** What to call the webhook: its host. */
+    /** What to call what it belongs to: a host, or the name of a destination. */
     name: string;
     rotated: boolean;
 }

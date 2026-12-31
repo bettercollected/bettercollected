@@ -11,7 +11,7 @@ to the same system can share its address and signing secret, as a [destination o
 - creating a webhook or a destination, switching a webhook on and sending a test event answer **422** `webhooks_off`;
 - no submission queues a delivery, the jobs send nothing (a delivery waiting for a retry is parked and queued again when the switch is turned on), and the
   respondent's privacy panel names no destination;
-- everything else still answers: the list and detail reads, edits that do not switch one on, switching one off, deleting, rotating a secret, the delivery log and the change history. Saved webhooks, destinations and the log stay as they are.
+- everything else still answers: the list and detail reads, edits that do not switch one on, switching one off, deleting, rotating a secret, the delivery log and the change history. Saved webhooks, destinations and the log stay as they are. The workspace menu does not show the page of the destinations.
 
 ## What a webhook is
 
@@ -32,8 +32,9 @@ answers).
 ## Destinations of the workspace
 
 A workspace whose forms send to one system keeps that system's address and signing secret once, as a **destination**: a name (1 to 100 characters, unique in
-the workspace), an https address and one signing secret, at most 50 per workspace. A form's webhook then names the destination instead of an address of its
-own. The questions, their names, the condition and the on/off switch stay with the form.
+the workspace), an https address and one signing secret, at most 50 per workspace. Owners and admins manage them on the page **Webhooks** in the workspace
+menu. A form's webhook then names the destination instead of an address of its own. The questions, their names, the condition and the on/off switch stay with
+the form.
 
 - **One change holds for every form.** The webhook stores the destination's id and nothing else of it; the address, the host and the secret are looked up each
   time they are needed (`services/webhooks/targets.py`). So a new address or secret counts at once for the deliveries, the lists and the respondents' privacy

@@ -35,11 +35,13 @@ import { useWorkspacePermissions } from '@app/lib/hooks/use-workspace-permission
 import { navItemForPath } from '@app/lib/nav-items';
 import { rememberWorkspace } from '@app/lib/workspace-selection';
 import { useRegistrationEnabled } from '@app/components/registration/use-registration-enabled';
+import { useWebhooksEnabled } from '@app/components/webhooks/use-webhooks-enabled';
 
 const WorkspaceDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const ssoEnabled = useSsoEnabled();
     const { can, optionSourcesEnabled, reusableSectionsEnabled, formEmbedEnabled, captchaEnabled, auditLogUiEnabled } = useWorkspacePermissions();
     const { enabled: registrationEnabled } = useRegistrationEnabled();
+    const { enabled: webhooksEnabled } = useWebhooksEnabled();
     const drawerWidth = 289;
 
     const auth = useAppSelector(selectAuth);
@@ -172,7 +174,7 @@ const WorkspaceDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ chi
         },
         {
             label: t('STAFF.NAV.WORKSPACE'),
-            items: workspaceNavItems({ workspaceName: workspace?.workspaceName, t, can, ssoEnabled, registrationEnabled, optionSourcesEnabled, reusableSectionsEnabled, embedEnabled: formEmbedEnabled, captchaEnabled, auditLogUiEnabled })
+            items: workspaceNavItems({ workspaceName: workspace?.workspaceName, t, can, ssoEnabled, registrationEnabled, webhooksEnabled, optionSourcesEnabled, reusableSectionsEnabled, embedEnabled: formEmbedEnabled, captchaEnabled, auditLogUiEnabled })
         }
     ];
 

@@ -21,6 +21,7 @@ const LABELS: Record<string, string> = {
     'WORKSPACE_SECTIONS.SSO': 'Single sign-on',
     'WORKSPACE_SECTIONS.DOMAINS': 'Domains',
     'WORKSPACE_SECTIONS.CASE_SYSTEM': 'Case system',
+    'WORKSPACE_SECTIONS.WEBHOOKS': 'Webhooks',
     'WORKSPACE_SECTIONS.LISTS': 'Lists',
     'WORKSPACE_SECTIONS.SECTIONS': 'Reusable sections',
     'WORKSPACE_SECTIONS.EMBEDDING': 'Embedding',
@@ -119,6 +120,17 @@ describe('the Workspace group', () => {
         expect(names(visible(holding(P.SECURITY_MANAGE), true, true))).toEqual(['Single sign-on', 'AI']);
         const item = visible(OWNER, true, true).find((i) => i.key === 'case-system');
         expect(item).toMatchObject({ url: '/acme/dashboard/case-system', permission: P.WORKSPACE_MANAGE });
+    });
+
+    it('adds Webhooks for admins only while this server has webhooks on', () => {
+        const listed = (can: (p: string) => boolean, webhooksEnabled: boolean) => visibleNavItems(workspaceNavItems({ workspaceName: 'acme', t, can, ssoEnabled: true, registrationEnabled: true, webhooksEnabled }), can);
+        expect(names(listed(OWNER, false))).not.toContain('Webhooks');
+        expect(names(listed(OWNER, true))).toEqual(['Members', 'Themes', 'Single sign-on', 'Case system', 'Webhooks', 'AI']);
+        // behind workspace.manage, like the API
+        expect(names(listed(MEMBER, true))).toEqual(['AI']);
+        const items = workspaceNavItems({ workspaceName: 'acme', t, can: OWNER, ssoEnabled: true, webhooksEnabled: true });
+        expect(items.find((i) => i.key === 'webhooks')).toMatchObject({ url: '/acme/dashboard/webhooks', permission: P.WORKSPACE_MANAGE });
+        expect(navItemForPath('/acme/dashboard/webhooks', items)?.name).toBe('Webhooks');
     });
 
     it('adds Lists for everyone who reads forms, only while this server takes options from lists', () => {

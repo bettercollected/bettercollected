@@ -8,6 +8,7 @@ import '@app/shared/hocs/i18n-provider';
 import { store } from '@app/store/store';
 import { webhooksApi } from '@app/store/workspaces/webhooks-api';
 
+import DestinationsSection from './destinations-section';
 import { WebhooksSettings } from './webhooks-section';
 
 // The webhooks screens on the real store and the real requests, with only `fetch` stubbed: what a mocked hook cannot show.
@@ -26,7 +27,9 @@ vi.mock('@app/store/workspaces/slice', async (importOriginal) => {
     return { ...actual, selectWorkspace: () => ({ id: 'ws1', workspaceName: 'acme' }) };
 });
 
+const crm = { id: 'd1', name: 'CRM', host: 'crm.example.com', forms: [], secretSetAt: '2026-12-01T09:00:00Z' };
 const hook = { id: 'w1', host: 'hooks.example.org', enabled: true, fields: [], hasSecret: true, secretSetAt: '2026-12-01T09:00:00Z' };
+const DESTINATIONS = '/webhooks/destinations';
 const HOOKS = '/forms/f1/webhooks';
 const SECRET = 'whsec_made_for_this_test_0001';
 const OWN = 'my-own-signing-secret-0001';
@@ -48,6 +51,7 @@ const held = () => {
 beforeEach(() => {
     seen.length = 0;
     answers = {
+        [`GET ${DESTINATIONS}`]: () => ({ body: [crm] }),
         [`GET ${HOOKS}`]: () => ({ body: [hook] }),
         [`GET ${HOOKS}/variables`]: () => ({ body: [{ source: 'name', label: 'Full name', type: 'short_text', supported: true }] })
     };
@@ -72,18 +76,60 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const backInTheWindow = () => act(async () => void window.dispatchEvent(new Event('focus')));
 
 describe('a secret that was generated', () => {
+    const pages = [
+        ['a destination', <DestinationsSection key="d" />, `POST ${DESTINATIONS}/d1/rotate-secret`, 'Rotate the secret of CRM', 'dialog'],
+        ["a form's webhook", <WebhooksSettings key="w" workspaceId="ws1" formId="f1" headless />, `POST ${HOOKS}/w1/rotate-secret`, 'Rotate the secret of the webhook for hooks.example.org', 'alertdialog']
+    ] as const;
+
     // the first one of a visit is the one that stayed behind
-    it('is in its notice and nowhere in the store', async () => {
-        answers[`POST ${HOOKS}/w1/rotate-secret`] = () => ({ body: { ...hook, secret: SECRET } });
-        show(<WebhooksSettings workspaceId="ws1" formId="f1" headless />);
-        fireEvent.click(await button('Rotate the secret of the webhook for hooks.example.org'));
-        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate secret' }));
+    it.each(pages)('is in its notice and nowhere in the store (%s)', async (_of, page, request, rotate, dialog) => {
+        answers[request] = () => ({ body: { ...crm, ...hook, secret: SECRET } });
+        show(page);
+        fireEvent.click(await button(rotate));
+        fireEvent.click(within(screen.getByRole(dialog)).getByRole('button', { name: 'Rotate secret' }));
         expect(await screen.findByLabelText('Signing secret')).toHaveValue(SECRET);
         expect(JSON.stringify(store.getState())).not.toContain(SECRET);
     });
 });
 
 describe('an answer that takes a while', () => {
+    const escape = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+
+    it('ends in the question it belongs to, which stays open until then', async () => {
+        const deleting = held();
+        answers[`DELETE ${DESTINATIONS}/d1`] = () => deleting.answer;
+        show(<DestinationsSection />);
+        fireEvent.click(await button('Delete CRM'));
+        const dialog = screen.getByRole('dialog', { name: 'Delete CRM?' });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+        await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled());
+        escape();
+        within(dialog)
+            .getAllByRole('button', { name: 'Close' })
+            .forEach((cross) => fireEvent.click(cross));
+        expect(screen.getByRole('dialog', { name: 'Delete CRM?' })).toBeInTheDocument();
+        await deleting.give({ status: 500 });
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('That did not work. Try again.');
+        escape();
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('ends in the form that was saved', async () => {
+        const saving = held();
+        answers[`POST ${DESTINATIONS}`] = () => saving.answer;
+        show(<DestinationsSection />);
+        fireEvent.click(await button('Add destination'));
+        type('Name', 'ERP');
+        type('Address to send to', 'https://erp.example.com/in');
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled());
+        escape();
+        expect(screen.getByLabelText('Name')).toHaveValue('ERP');
+        await saving.give({ status: 409, body: { code: 'name_taken' } });
+        expect(await screen.findByText('Another destination already has this name.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Name')).toHaveValue('ERP');
+    });
+
     it('ends in the form of the webhook that was saved: another one is not opened until then', async () => {
         const saving = held();
         answers[`GET ${HOOKS}`] = () => ({ body: [hook, { ...hook, id: 'w2', host: 'other.example.org' }] });
@@ -105,18 +151,25 @@ describe('an answer that takes a while', () => {
 });
 
 describe('a form that repairs an address the server cannot read', () => {
-    const read = `GET ${HOOKS}/w1/detail`;
-    const change = `PATCH ${HOOKS}/w1`;
-    const unreadable = 'The address of this webhook could not be read.';
-    const start = async () => {
-        show(<WebhooksSettings workspaceId="ws1" formId="f1" headless />);
-        fireEvent.click(await button('Edit the webhook for hooks.example.org'));
-    };
+    const forms = [
+        ['a destination', <DestinationsSection key="d" />, 'Edit CRM', 'Save', `GET ${DESTINATIONS}/d1`, `PATCH ${DESTINATIONS}/d1`, 'The address of this destination could not be read.', crm],
+        [
+            "a form's webhook",
+            <WebhooksSettings key="w" workspaceId="ws1" formId="f1" headless />,
+            'Edit the webhook for hooks.example.org',
+            'Save changes',
+            `GET ${HOOKS}/w1/detail`,
+            `PATCH ${HOOKS}/w1`,
+            'The address of this webhook could not be read.',
+            hook
+        ]
+    ] as const;
 
-    it('keeps what was typed, and shows the refusal, while the read is repeated', async () => {
+    it.each(forms)('keeps what was typed, and shows the refusal, while the read is repeated (%s)', async (_of, page, edit, save, read, change, unreadable, item) => {
         answers[read] = () => UNREADABLE;
         answers[change] = () => ({ status: 422, body: { code: 'unreachable' } });
-        await start();
+        show(page);
+        fireEvent.click(await button(edit));
         expect(screen.getByText('Loading webhooks…')).toBeInTheDocument();
         expect(await screen.findByText(new RegExp(unreadable))).toBeInTheDocument();
         type('Address to send to', 'https://new.example.org/in');
@@ -132,7 +185,7 @@ describe('a form that repairs an address the server cannot read', () => {
         // a refused save makes the page read again
         let again = held();
         answers[read] = () => again.answer;
-        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        fireEvent.click(screen.getByRole('button', { name: save }));
         expect(await screen.findByText(/That address does not resolve/)).toBeInTheDocument();
         await waitFor(() => expect(asked(read)).toHaveLength(2));
         nothingIsLost();
@@ -146,23 +199,24 @@ describe('a form that repairs an address the server cannot read', () => {
         await waitFor(() => expect(asked(read)).toHaveLength(3));
         nothingIsLost();
         // read after all: what was typed is still what counts
-        await again.give({ body: { ...hook, url: 'https://old.example.org/in' } });
+        await again.give({ body: { ...item, url: 'https://old.example.org/in' } });
         await waitFor(() => expect(screen.queryByText(new RegExp(unreadable))).not.toBeInTheDocument());
         expect(screen.getByLabelText('Address to send to')).toHaveValue('https://new.example.org/in');
         expect(screen.getByLabelText('Signing secret (optional)')).toHaveValue(OWN);
     });
 
-    it('takes over an address that can be read after all, and does not send it as a change', async () => {
+    it.each(forms)('takes over an address that can be read after all, and does not send it as a change (%s)', async (_of, page, edit, save, read, change, unreadable, item) => {
         answers[read] = () => UNREADABLE;
-        answers[change] = () => ({ body: hook });
-        await start();
+        answers[change] = () => ({ body: item });
+        show(page);
+        fireEvent.click(await button(edit));
         await screen.findByText(new RegExp(unreadable));
-        answers[read] = () => ({ body: { ...hook, url: 'https://old.example.org/in' } });
+        answers[read] = () => ({ body: { ...item, url: 'https://old.example.org/in' } });
         await backInTheWindow();
         await waitFor(() => expect(screen.getByLabelText('Address to send to')).toHaveValue('https://old.example.org/in'));
         fireEvent.click(screen.getByRole('button', { name: 'Enter another secret' }));
         type('Signing secret (optional)', OWN);
-        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        fireEvent.click(screen.getByRole('button', { name: save }));
         await waitFor(() => expect(asked(change)).toHaveLength(1));
         expect(asked(change)[0].body.secret).toBe(OWN);
         expect('url' in asked(change)[0].body).toBe(false);
