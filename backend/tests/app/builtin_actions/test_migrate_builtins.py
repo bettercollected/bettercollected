@@ -32,6 +32,7 @@ from tests.app.registration.conftest import memory_jobs  # noqa: F401
 from tests.app.registration.helpers import publish, submit
 from tests.app.registration.tls_server import PUBLIC_ADDRESS
 from tests.app.webhooks.conftest import webhooks_on  # noqa: F401
+from tests.app.webhooks.helpers import meanwhile
 
 pytestmark = pytest.mark.asyncio
 
@@ -379,6 +380,40 @@ async def test_verify_is_clean_after_apply_and_finds_a_missing_target(workspace)
     await container.form_webhook_repo().delete(workspace.id, setup_.form.form_id, hook.id)
     broken = await tool().verify()
     assert broken.counts["problem.webhook_missing"] == 1
+
+
+async def moved_webhook(workspace):
+    setup_ = await setup(workspace, [("send_webhook", {"Webhook URL": HOOK}, True)])
+    await tool().apply()
+    (hook,) = await container.form_webhook_repo().list_for_form(workspace.id, setup_.form.form_id)
+    return setup_.form, hook
+
+
+async def test_rollback_keeps_what_is_saved_on_a_webhook_at_that_moment(workspace):
+    form, hook = await moved_webhook(workspace)
+    repo = container.form_webhook_repo()
+    await meanwhile(repo, hook.id, lambda stored: setattr(stored, "secret_sealed", "a new one"), tool().rollback)
+    (after,) = await repo.list_for_form(workspace.id, form.form_id)
+    assert (after.enabled, after.secret_sealed) == (False, "a new one")
+    (entry,) = (await entries_of(form)).values()
+    assert entry.enabled is True and not entry.migrated_to
+
+
+async def test_rollback_does_not_bring_a_webhook_back_that_is_deleted_at_that_moment(workspace):
+    form, hook = await moved_webhook(workspace)
+    repo = container.form_webhook_repo()
+    await meanwhile(repo, hook.id, None, tool().rollback)
+    assert await repo.list_for_form(workspace.id, form.form_id) == []
+
+
+async def test_rollback_keeps_what_is_saved_on_an_email_action_at_that_moment(workspace):
+    setup_ = await setup(workspace, [("creator_copy_mail", {"Receiving Mail Address": OWNER}, True)])
+    await tool().apply()
+    repo = container.form_email_action_repo()
+    (mail,) = await repo.list_for_form(workspace.id, setup_.form.form_id)
+    await meanwhile(repo, mail.id, lambda stored: setattr(stored, "name", "Changed meanwhile"), tool().rollback)
+    (after,) = await repo.list_for_form(workspace.id, setup_.form.form_id)
+    assert (after.enabled, after.name) == (False, "Changed meanwhile")
 
 
 async def test_rollback_gives_the_old_actions_back_exactly_and_keeps_the_logs(workspace, memory_jobs):

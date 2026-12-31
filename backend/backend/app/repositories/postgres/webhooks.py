@@ -3,9 +3,9 @@ webhooks, the action log and the audit trail. Queries use the spine columns of
 :mod:`backend.db.models`. A log row never holds answer data."""
 
 import datetime as dt
-from typing import Iterable, List, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import false, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from backend.app.schemas.webhook import (
@@ -16,6 +16,7 @@ from backend.app.schemas.webhook import (
     WebhookAuditDocument,
 )
 from backend.db.models import ActionLogRow, FormWebhookRow, WebhookAuditRow
+from common.records import is_record_id
 from common.records.codec import decode, row_values
 from common.records.repository import RecordRepository
 
@@ -28,13 +29,20 @@ class PostgresFormWebhookRepository(RecordRepository):
     row = FormWebhookRow
     document = FormWebhookDocument
 
-    async def get(self, workspace_id, form_id, webhook_id) -> Optional[FormWebhookDocument]:
+    @staticmethod
+    def _is(workspace_id, form_id, webhook_id):
         """Only a webhook of this form of this workspace."""
-        return await self.one(
+        # it comes from a request: Postgres refuses some characters even to compare
+        if not is_record_id(webhook_id):
+            return (false(),)
+        return (
             FormWebhookRow.id == _id(webhook_id),
             FormWebhookRow.workspace_id == _id(workspace_id),
             FormWebhookRow.form_id == _id(form_id),
         )
+
+    async def get(self, workspace_id, form_id, webhook_id) -> Optional[FormWebhookDocument]:
+        return await self.one(*self._is(workspace_id, form_id, webhook_id))
 
     async def get_by_id(self, webhook_id) -> Optional[FormWebhookDocument]:
         return await self.one(FormWebhookRow.id == _id(webhook_id))
@@ -53,14 +61,35 @@ class PostgresFormWebhookRepository(RecordRepository):
         )
 
     async def save(self, document: FormWebhookDocument) -> FormWebhookDocument:
+        """Store a new webhook; ``change`` is for one that exists."""
         return await self.save_document(document)
 
+    async def change(
+        self,
+        workspace_id,
+        form_id,
+        webhook_id,
+        apply: Callable[[FormWebhookDocument], None],
+    ) -> Optional[FormWebhookDocument]:
+        """Apply ``apply(stored)`` (a plain function; what it raises undoes the
+        change) to the stored webhook and write it. None when there is none.
+
+        The row is locked, and it is not a copy read earlier that is changed: an
+        edit cannot undo a rotation of the secret made meanwhile, nor bring back
+        a webhook that was deleted."""
+        async with self._session() as session, session.begin():
+            stored = await self._locked(
+                session, *self._is(workspace_id, form_id, webhook_id)
+            )
+            if stored is None:
+                return None
+            apply(stored)
+            stored.touch()
+            await session.execute(self._upsert_statement(row_values(stored)))
+        return stored
+
     async def delete(self, workspace_id, form_id, webhook_id) -> int:
-        return await self.delete_where(
-            FormWebhookRow.id == _id(webhook_id),
-            FormWebhookRow.workspace_id == _id(workspace_id),
-            FormWebhookRow.form_id == _id(form_id),
-        )
+        return await self.delete_where(*self._is(workspace_id, form_id, webhook_id))
 
     async def delete_for_form(self, workspace_id, form_id) -> int:
         return await self.delete_where(

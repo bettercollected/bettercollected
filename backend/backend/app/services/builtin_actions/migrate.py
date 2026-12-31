@@ -776,7 +776,14 @@ class BuiltinMigration:
                     kind = marker.get("kind")
                     if kind in ("webhook", "email"):
                         repo = self._webhooks if kind == "webhook" else self._emails
-                        target = await repo.get(workspace_id, form_id, marker.get("id"))
+                        # as it is now, not as it was read before: a change saved at
+                        # this moment (a new secret, a deletion) stays
+                        target = await repo._locked(
+                            session,
+                            repo.row.id == str(marker.get("id")),
+                            repo.row.workspace_id == str(workspace_id),
+                            repo.row.form_id == str(form_id),
+                        )
                         if target is not None:
                             target.enabled = False
                             target.touch()

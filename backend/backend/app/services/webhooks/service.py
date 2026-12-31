@@ -28,17 +28,15 @@ import re
 import secrets as token
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tuple
 
 from common.clock import utcnow
-from common.constants import MESSAGE_NOT_FOUND
 from common.models.user import User
 from common.records import RecordId
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-from backend.app.exceptions import HTTPException
 from backend.app.models.enum.permission import Permission
 from backend.config import settings
 from backend.app.schemas.webhook import (
@@ -53,15 +51,20 @@ from backend.app.services import action_conditions
 from backend.app.services.builtin_actions.mapping import all_questions_mapping
 from backend.app.services.registration import body as body_builder
 from backend.app.services.registration import client
-from backend.app.services.registration.secrets import SecretUnreadable, seal, unseal
+from backend.app.services.registration.secrets import SecretUnreadable, seal
 from backend.app.services.webhooks import formats, guard, payload, sender
-from backend.app.services.webhooks.sealing import seal_url, unseal_url
+from backend.app.services.webhooks.checks import checked_url
+from backend.app.services.webhooks.checks import not_found as _not_found
+from backend.app.services.webhooks.checks import rate_limit
+from backend.app.services.webhooks.checks import refused as _refused
+from backend.app.services.webhooks.sealing import seal_url
 from backend.app.services.webhooks.mode import refuse_when_off, webhooks_enabled
 from backend.app.services.webhooks.retry import (  # noqa: F401
     MAX_ATTEMPTS,
     WebhookRetry,
     backoff_seconds,
 )
+from backend.app.services.webhooks.targets import Target, WebhookTargets
 
 # how long the log keeps a run (the daily purge deletes older rows)
 LOG_RETENTION = dt.timedelta(days=30)
@@ -72,9 +75,6 @@ STUCK_AFTER = dt.timedelta(minutes=30)
 SWEEP_BATCH = 200
 MAX_WEBHOOKS_PER_FORM = 5
 MAX_FIELDS = 100
-URL_CHECK_SCOPE = "webhook_url_check"
-URL_CHECK_PER_WINDOW = 30
-URL_CHECK_WINDOW_SECONDS = 60
 TEST_SCOPE = "webhook_test"
 TEST_PER_WINDOW = 5  # per webhook
 TEST_WORKSPACE_PER_WINDOW = 20  # all webhooks of a workspace together
@@ -198,14 +198,6 @@ class StatusDto(_CamelModel):
     enabled: bool
 
 
-def _refused(status: HTTPStatus, code: str, message: str) -> HTTPException:
-    return HTTPException(status, content={"code": code, "message": message})
-
-
-def _not_found(message: str = MESSAGE_NOT_FOUND) -> HTTPException:
-    return HTTPException(HTTPStatus.NOT_FOUND, message)
-
-
 def _webhook_dto(document: FormWebhookDocument) -> WebhookDto:
     return WebhookDto(
         id=str(document.id),
@@ -284,6 +276,8 @@ class WebhookService:
     ):
         self._authorization = authorization_service
         self._webhooks = webhook_repo
+        # what a webhook sends to and signs with is opened there, nowhere else
+        self._targets = WebhookTargets(crypto)
         self._logs = log_repo
         self._audit = audit_repo
         self._workspace_forms = workspace_form_repo
@@ -366,9 +360,7 @@ class WebhookService:
 
     def _open_url(self, document: FormWebhookDocument) -> str:
         try:
-            return unseal_url(
-                self._crypto, document.workspace_id, document.id, document.url_sealed
-            )
+            return self._targets.url(self._targets.of(document))
         except SecretUnreadable:
             raise _refused(
                 HTTPStatus.CONFLICT,
@@ -386,51 +378,6 @@ class WebhookService:
         return WebhookDetailDto(
             **_webhook_dto(document).model_dump(), url=self._open_url(document)
         )
-
-    async def _rate_limit(self, scope, workspace_id, limit, window, message) -> None:
-        if self._limiter is None:
-            return
-        verdict = await self._limiter.hit(scope, str(workspace_id), limit, window)
-        if not verdict.allowed:
-            raise HTTPException(
-                HTTPStatus.TOO_MANY_REQUESTS,
-                content={"code": "rate_limited", "message": message},
-                headers={"Retry-After": str(verdict.retry_after)},
-            )
-
-    async def _checked_url(
-        self, url: str, workspace_id: RecordId, format_: str = formats.ENVELOPE
-    ) -> tuple[str, str]:
-        # the answers (not allowed / unreachable / ok) say whether a name
-        # resolves to a private address: bounded per workspace
-        await self._rate_limit(
-            URL_CHECK_SCOPE,
-            workspace_id,
-            URL_CHECK_PER_WINDOW,
-            URL_CHECK_WINDOW_SECONDS,
-            "Too many address checks; try again in a minute.",
-        )
-        try:
-            checked, host = await guard.check_destination(url)
-            guard.check_chat_destination(format_, checked)
-            return checked, host
-        except guard.DestinationRefused as refused:
-            messages = {
-                "not_https": "Use a https:// address.",
-                "not_allowed": "That address is not a public one.",
-                "unreachable": "That address does not resolve.",
-                "host_not_allowed": (
-                    f"A {format_} webhook goes to {format_}'s own webhook address."
-                ),
-            }
-            raise _refused(
-                HTTPStatus.UNPROCESSABLE_ENTITY,
-                refused.code,
-                messages.get(
-                    refused.code,
-                    "Use a https:// address without a port, user name or fragment.",
-                ),
-            )
 
     async def _checked_fields(self, form, items: List[FieldDto]) -> List[WebhookField]:
         if len(items) > MAX_FIELDS:
@@ -527,7 +474,7 @@ class WebhookService:
                 "too_many_webhooks",
                 f"At most {MAX_WEBHOOKS_PER_FORM} webhooks per form.",
             )
-        url, host = await self._checked_url(request.url, workspace_id)
+        url, host = await checked_url(self._limiter, request.url, workspace_id)
         form = await self._form_for_variables(form_id)
         fields = await self._checked_fields(form, request.fields)
         condition = action_conditions.checked_condition(form, request.condition)
@@ -557,6 +504,18 @@ class WebhookService:
             raise _not_found()
         return document
 
+    async def _change(
+        self,
+        workspace_id: RecordId,
+        form_id: str,
+        webhook_id: str,
+        apply: Callable[[FormWebhookDocument], None],
+    ) -> FormWebhookDocument:
+        document = await self._webhooks.change(workspace_id, form_id, webhook_id, apply)
+        if document is None:
+            raise _not_found()
+        return document
+
     async def update_webhook(
         self,
         workspace_id: RecordId,
@@ -571,42 +530,38 @@ class WebhookService:
         if enabling:
             refuse_when_off()
         changed: List[str] = []
-        if request.format is not None and request.format != document.format:
-            if document.format != formats.LEGACY_LIST:
+        # what is written, onto the webhook as it is stored by then
+        values: Dict[str, Any] = {}
+        format_ = document.format
+        if request.format is not None and request.format != format_:
+            if format_ != formats.LEGACY_LIST:
                 raise _refused(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
                     "format_locked",
                     "Only a legacy list webhook can be moved to the signed format.",
                 )
-            document.format = formats.ENVELOPE
+            format_ = values["format"] = formats.ENVELOPE
             # a legacy list sent every question: so does the envelope it moves
             # to, unless the creator picks questions in the same request
-            document.all_questions = request.fields is None
+            values["all_questions"] = request.fields is None
             changed.append("format")
+        address: Optional[Tuple[str, str]] = None  # a new one: (url, host)
         if request.url is not None:
-            url, host = await self._checked_url(
-                request.url, workspace_id, document.format
+            address = await checked_url(
+                self._limiter, request.url, workspace_id, format_
             )
-            try:
-                same = url == unseal_url(
-                    self._crypto, workspace_id, document.id, document.url_sealed
-                )
-            except SecretUnreadable:
-                same = False
-            if not same:
-                document.url_sealed = seal_url(
-                    self._crypto, workspace_id, document.id, url
-                )
-                document.host = host
+            if self._targets.has_url(self._targets.of(document), address[0]):
+                address = None
+            else:
                 changed.append("url")
         elif enabling and not document.enabled:
             # switched on: the address is checked again, not trusted from when
             # it was saved
-            await self._checked_url(
-                self._open_url(document), workspace_id, document.format
+            await checked_url(
+                self._limiter, self._open_url(document), workspace_id, format_
             )
         if request.fields is not None:
-            if document.format != formats.ENVELOPE:
+            if format_ != formats.ENVELOPE:
                 raise _refused(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
                     "format_has_no_fields",
@@ -616,27 +571,34 @@ class WebhookService:
                 await self._form_for_variables(form_id), request.fields
             )
             if fields != document.fields:
-                document.fields = fields
+                values["fields"] = fields
                 changed.append("fields")
-            if document.all_questions:
+            if values.get("all_questions", document.all_questions):
                 # the creator picked the questions: not every one any more
-                document.all_questions = False
+                values["all_questions"] = False
                 changed.append("all_questions")
         if "condition" in request.model_fields_set:
             condition = action_conditions.checked_condition(
                 await self._form_for_variables(form_id), request.condition
             )
             if condition != document.condition:
-                document.condition = condition
+                values["condition"] = condition
                 changed.append("condition")
         if request.enabled is not None and request.enabled != document.enabled:
-            document.enabled = request.enabled
+            values["enabled"] = request.enabled
             changed.append("enabled")
         if not changed:
             return _webhook_dto(document)
-        document.updated_by = str(user.id)
-        document.touch()
-        document = await self._webhooks.save(document)
+
+        def apply(stored: FormWebhookDocument) -> None:
+            if address is not None:
+                url, stored.host = address
+                stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
+            for name, value in values.items():
+                setattr(stored, name, value)
+            stored.updated_by = str(user.id)
+
+        document = await self._change(workspace_id, form_id, webhook_id, apply)
         if changed == ["enabled"]:
             await self._record(
                 document, "enabled" if document.enabled else "disabled", user
@@ -649,19 +611,20 @@ class WebhookService:
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
     ) -> WebhookCreatedDto:
         await self._manage(user, workspace_id, form_id)
-        document = await self._webhook_of(workspace_id, form_id, webhook_id)
-        if document.format not in formats.SIGNED:
-            raise _refused(
-                HTTPStatus.UNPROCESSABLE_ENTITY,
-                "format_not_signed",
-                "A Slack or Discord webhook has no signing secret.",
-            )
-        secret = new_secret()
-        document.secret_sealed = seal(self._crypto, workspace_id, document.id, secret)
-        document.secret_set_at = self._clock()
-        document.updated_by = str(user.id)
-        document.touch()
-        document = await self._webhooks.save(document)
+        secret, now = new_secret(), self._clock()
+
+        def apply(stored: FormWebhookDocument) -> None:
+            if stored.format not in formats.SIGNED:
+                raise _refused(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    "format_not_signed",
+                    "A Slack or Discord webhook has no signing secret.",
+                )
+            stored.secret_sealed = seal(self._crypto, workspace_id, stored.id, secret)
+            stored.secret_set_at = now
+            stored.updated_by = str(user.id)
+
+        document = await self._change(workspace_id, form_id, webhook_id, apply)
         await self._record(document, "secret_rotated", user)
         return WebhookCreatedDto(**_webhook_dto(document).model_dump(), secret=secret)
 
@@ -763,14 +726,16 @@ class WebhookService:
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
         # one webhook cannot use up the workspace's budget, nor can one workspace
         # send without bound through many webhooks
-        await self._rate_limit(
+        await rate_limit(
+            self._limiter,
             TEST_SCOPE,
             f"{workspace_id}:{document.id}",
             TEST_PER_WINDOW,
             TEST_WINDOW_SECONDS,
             "Too many test events; try again later.",
         )
-        await self._rate_limit(
+        await rate_limit(
+            self._limiter,
             TEST_SCOPE,
             workspace_id,
             TEST_WORKSPACE_PER_WINDOW,
@@ -989,27 +954,8 @@ class WebhookService:
             return await self._cancel(log, "disabled")
         if hook.host != log.host:
             return await self._cancel(log, "destination_changed")
-        signed = hook.format in formats.SIGNED
-        secret: Optional[str] = None
-        if signed:
-            try:
-                secret = unseal(
-                    self._crypto, hook.workspace_id, hook.id, hook.secret_sealed
-                )
-            except SecretUnreadable:
-                secret = None
-            if not secret:
-                raise client.SendFailed("secret_unreadable", permanent=True)
-        try:
-            url = unseal_url(self._crypto, hook.workspace_id, hook.id, hook.url_sealed)
-        except SecretUnreadable:
-            raise client.SendFailed("url_unreadable", permanent=True)
-        try:
-            # the message shape of Slack and Discord goes to their own hosts
-            # only, whatever was stored
-            guard.check_chat_destination(hook.format, url)
-        except guard.DestinationRefused as refused:
-            raise client.SendFailed(refused.code, permanent=True)
+        # what cannot be sent at all fails before any answer is opened
+        url, secret = self._opened(self._targets.of(hook), hook.format)
         response_id: Optional[str] = None
         submitted_at: Optional[str] = None
         source: Optional[str] = None
@@ -1106,6 +1052,29 @@ class WebhookService:
             log.attempts,
         )
         return Outcome("delivered")
+
+    def _opened(self, target: Target, format_: str) -> Tuple[str, Optional[str]]:
+        """The address and the secret in use (None: the format has no
+        signature), or the failure that ends a delivery it cannot be sent to."""
+        secret: Optional[str] = None
+        if format_ in formats.SIGNED:
+            try:
+                secret = self._targets.secret(target)
+            except SecretUnreadable:
+                secret = None
+            if not secret:
+                raise client.SendFailed("secret_unreadable", permanent=True)
+        try:
+            url = self._targets.url(target)
+        except SecretUnreadable:
+            raise client.SendFailed("url_unreadable", permanent=True)
+        try:
+            # the message shape of Slack and Discord goes to their own hosts
+            # only, whatever was stored
+            guard.check_chat_destination(format_, url)
+        except guard.DestinationRefused as refused:
+            raise client.SendFailed(refused.code, permanent=True)
+        return url, secret
 
     async def _workspace_name(self, hook: FormWebhookDocument) -> str:
         """The workspace's name, for the link of a Slack or a Discord message."""

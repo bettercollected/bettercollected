@@ -74,6 +74,15 @@ class RecordRepository:
             doc = (await session.execute(stmt)).scalar_one_or_none()
         return None if doc is None else decode(document, doc)
 
+    async def _locked(self, session: AsyncSession, *where: Any) -> Optional[Any]:
+        """The record as it is stored now, its row locked until ``session`` ends:
+        what is written back undoes no change made meanwhile, and brings back no
+        record that was deleted."""
+        doc = (
+            await session.execute(select(self.row.doc).where(*where).with_for_update())
+        ).scalar_one_or_none()
+        return None if doc is None else decode(self.document, doc)
+
     async def get_or_raise(self, document_id: Any) -> Any:
         """The record, or the record layer's ``NotFoundError``."""
         found = await self.one(self.row.id == str(document_id))
