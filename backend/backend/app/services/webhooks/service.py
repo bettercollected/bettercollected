@@ -258,9 +258,20 @@ def _content(hook: FormWebhookDocument) -> tuple:
     return hook.format, hook.all_questions, hook.fields
 
 
+# what a receiver answers to a signature it does not accept
+_SIGNATURE_REFUSED = (401, 403)
+
+
 def _refusal(failed: client.SendFailed) -> bool:
     """The receiver answered and does not want it (a 4xx, not 408 or 429)."""
     return failed.code == "http_4xx" and failed.permanent
+
+
+def _signature_refused(failed: client.SendFailed) -> bool:
+    """A refusal of the signature (401, 403): worth asking again with an old
+    secret. Another 4xx (400, 404, 410, 413, 422) is about the request itself,
+    and an old secret would only send the same body to the same address again."""
+    return _refusal(failed) and failed.http_status in _SIGNATURE_REFUSED
 
 
 async def _defer_job(log_id: str) -> None:
@@ -689,14 +700,22 @@ class WebhookService:
     ) -> WebhookDto:
         """From now on only the secret in use counts."""
         await self._manage(user, workspace_id, form_id)
-        document = await self._webhook_of(workspace_id, form_id, webhook_id)
-        if document.previous_secrets:
+        stopped: List[bool] = []
 
-            def apply(stored: FormWebhookDocument) -> None:
-                stored.previous_secrets = []
-                stored.updated_by = str(user.id)
+        def apply(stored: FormWebhookDocument) -> None:
+            # decided on the locked row: a secret replaced a moment ago (say,
+            # by a colleague) is stopped too, not kept for its 24 hours
+            if not stored.previous_secrets:
+                raise _Unchanged()
+            stored.previous_secrets = []
+            stored.updated_by = str(user.id)
+            stopped.append(True)
 
+        try:
             document = await self._change(workspace_id, form_id, webhook_id, apply)
+        except _Unchanged:
+            document = await self._webhook_of(workspace_id, form_id, webhook_id)
+        if stopped:
             await self._record(document, "updated", user, ["previous_secrets"])
         return _webhook_dto(document, self._clock())
 
@@ -1162,16 +1181,18 @@ class WebhookService:
         self, log: ActionLogDocument, hook: FormWebhookDocument, body: bytes
     ) -> Union[sender.Sent, Outcome]:
         """Send the delivery, signed with the secret in use. A receiver that
-        refuses it perhaps does not know that one yet: the same delivery (id and
-        body) is sent again signed with each secret that was replaced lately,
-        newest first, until one is accepted. The first refusal stands when none
-        is.
+        refuses the signature (401, 403) perhaps does not know that one yet: the
+        same delivery (id and body) is sent again signed with each secret that
+        was replaced lately, newest first, until one is accepted. After any
+        refusal, an address saved meanwhile is still asked. The first refusal
+        stands when none is.
 
         Where to and with which secret is looked up right before each request:
         while the body was built, or the receiver took its time to answer, the
         submission may have been erased, the webhook (``hook``, as the body was
         built for it) switched off or changed, or a secret replaced or stopped."""
         refusal: Optional[client.SendFailed] = None
+        old_secrets = False  # the last refusal was of the signature
         tried = set()
         started = self._clock()
         for _ in range(MAX_REQUESTS):
@@ -1183,6 +1204,10 @@ class WebhookService:
             url, in_use = self._opened(target, hook.format)
             secret = in_use
             if (url, secret) in tried:
+                if not old_secrets:
+                    # refused for another reason: only an address saved
+                    # meanwhile is asked, not this one again
+                    break
                 replaced = self._targets.previous_secrets(target)
                 left = [s for s in replaced if (url, s) not in tried]
                 if not left:
@@ -1196,6 +1221,7 @@ class WebhookService:
                 if not _refusal(failed):
                     raise
                 refusal = refusal or failed
+                old_secrets = _signature_refused(failed)
                 continue
             if secret != in_use:
                 log.previous_secret_used = True

@@ -176,6 +176,23 @@ async def test_stopping_ends_the_old_secret_at_once(world):
     ]
 
 
+async def test_stopping_during_a_rotation_stops_the_secret_it_replaced(world):
+    """The stop is decided on the row as it is stored, not on a copy read
+    before a colleague's rotation: the secret just replaced stops too."""
+    await rotate(world)
+    replaced = (await stored(world)).previous_secrets
+    await stop(world)
+    assert (await stored(world)).previous_secrets == []
+
+    def rotated(document):
+        document.previous_secrets = replaced
+
+    await meanwhile(
+        container.form_webhook_repo(), world.hook.id, rotated, lambda: stop(world)
+    )
+    assert (await stored(world)).previous_secrets == []
+
+
 async def test_a_new_secret_that_got_lost_can_be_replaced_again(world):
     """Rotated twice: the receiver, which has neither, is not cut off."""
     lost = await rotate(world)
@@ -239,6 +256,17 @@ async def test_only_a_refusal_is_answered_with_the_old_secret(world, status):
     outcome, row = await deliver(world)
     assert (outcome.status, outcome.retry) == ("retrying", True)
     assert row.last_http_status == status and len(world.tls.requests) == 1
+
+
+@pytest.mark.parametrize("status", [400, 404, 410, 413, 422])
+async def test_a_refusal_of_the_request_itself_is_not_asked_again(world, status):
+    """Only a refused signature (401, 403) is worth an old secret: another 4xx
+    is about the body, which the old secret would only send again."""
+    await rotate(world)
+    world.tls.script.answers = [(status, {}, b"")]
+    _outcome, row = await deliver(world)
+    assert row.last_http_status == status and len(world.tls.requests) == 1
+    assert row.previous_secret_used is False
 
 
 async def test_a_receiver_that_fails_on_the_old_secret_is_tried_again_later(world):
