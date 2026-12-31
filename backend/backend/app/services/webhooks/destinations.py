@@ -48,6 +48,21 @@ from backend.app.services.webhooks.targets import WebhookTargets
 MAX_DESTINATIONS = 50
 
 
+class _Unchanged(Exception):
+    """Raised inside a change when the stored destination already is as asked:
+    nothing is written."""
+
+
+class _MovesUnrecorded(Exception):
+    """Raised inside a change that would give the destination another address
+    without that being recorded first: the change is undone, recorded, and
+    made again."""
+
+    def __init__(self, changed: List[str]):
+        super().__init__("url")
+        self.changed = changed
+
+
 class _CamelModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, alias_generator=to_camel)
 
@@ -319,6 +334,86 @@ class WebhookDestinationService:
         self._log("updated", workspace_id, destination_id, user, changed)
         return await self._one(document)
 
+    async def _edit(
+        self,
+        workspace_id: RecordId,
+        destination_id: str,
+        user: User,
+        read: WebhookDestinationDocument,
+        changes: Callable[[WebhookDestinationDocument], List[str]],
+        apply: Callable[[WebhookDestinationDocument, List[str]], None],
+    ) -> DestinationDto:
+        """Like ``_change``, but what changes (``changes(stored)``) is decided on
+        the locked row, not on ``read``, the copy read before: two admins editing
+        at once do not lose an edit that looked like "no change" on that copy.
+
+        A new address is still recorded before it is written, or refused. That
+        is done ahead when ``read`` already shows the move; a move that only the
+        locked row shows (a colleague changed the address meanwhile) undoes the
+        change, is recorded, and the change is made again."""
+        recorded: List[List[str]] = []  # the entry recorded ahead, if any
+        ahead = changes(read)
+        if "url" in ahead:
+            await audit.record_or_refuse(
+                self._audit,
+                WEBHOOK_DESTINATION_UPDATED,
+                workspace_id,
+                user,
+                destination_id=str(destination_id),
+                changed=ahead,
+            )
+            recorded.append(ahead)
+        made: List[str] = []
+        unchanged: List[WebhookDestinationDocument] = []
+
+        def apply_and_sign(stored: WebhookDestinationDocument) -> None:
+            made.clear()
+            parts = changes(stored)
+            if "url" in parts and not recorded:
+                raise _MovesUnrecorded(parts)
+            if not parts:
+                unchanged.append(stored.model_copy(deep=True))
+                raise _Unchanged()
+            apply(stored, parts)
+            stored.updated_by = str(user.id)
+            made.extend(parts)
+
+        while True:
+            try:
+                document = await self._destinations.change(
+                    workspace_id, destination_id, apply_and_sign
+                )
+            except _MovesUnrecorded as moving:
+                # at most once: the second time it is recorded
+                await audit.record_or_refuse(
+                    self._audit,
+                    WEBHOOK_DESTINATION_UPDATED,
+                    workspace_id,
+                    user,
+                    destination_id=str(destination_id),
+                    changed=moving.changed,
+                )
+                recorded.append(moving.changed)
+                continue
+            except _Unchanged:
+                return await self._one(unchanged[0])
+            except DestinationNameTaken:
+                raise self._name_taken()
+            break
+        if document is None:
+            raise not_found()
+        if not recorded:
+            await audit.record(
+                self._audit,
+                WEBHOOK_DESTINATION_UPDATED,
+                workspace_id,
+                user,
+                destination_id=str(destination_id),
+                changed=list(made),
+            )
+        self._log("updated", workspace_id, destination_id, user, list(made))
+        return await self._one(document)
+
     async def update_destination(
         self,
         workspace_id: RecordId,
@@ -330,37 +425,38 @@ class WebhookDestinationService:
         to another host is cancelled when its time comes."""
         await self._manage(user, workspace_id)
         document = await self._destination_of(workspace_id, destination_id)
-        stored_now = self._targets.of_destination(document)
         name = _name(request.name) if request.name is not None else None
         secret = signing.entered(request.secret)
         address: Optional[Tuple[str, str]] = None
         if request.url is not None:
             address = await checked_url(self._limiter, request.url, workspace_id)
-            if self._targets.has_url(stored_now, address[0]):
-                address = None
-        if name is not None and name[0] == document.name:
-            name = None
-        if secret is not None and self._targets.has_secret(stored_now, secret):
-            secret = None
-        changed = [
-            part
-            for part, new in (("name", name), ("url", address), ("secret", secret))
-            if new is not None
-        ]
-        if not changed:
-            return await self._one(document)
         now = self._clock()
 
-        def apply(stored: WebhookDestinationDocument) -> None:
-            if name is not None:
+        def changes(stored: WebhookDestinationDocument) -> List[str]:
+            target = self._targets.of_destination(stored)
+            parts = []
+            if name is not None and name[0] != stored.name:
+                parts.append("name")
+            if address is not None and not self._targets.has_url(target, address[0]):
+                parts.append("url")
+            if secret is not None and not self._targets.has_secret(target, secret):
+                parts.append("secret")
+            return parts
+
+        def apply(stored: WebhookDestinationDocument, parts: List[str]) -> None:
+            if "name" in parts:
                 stored.name, stored.name_key = name
-            if secret is not None:
+            # before the address: the secret it replaces stays bound to the host
+            # it was used with
+            if "secret" in parts:
                 signing.replace(stored, self._crypto, secret, now)
-            if address is not None:
+            if "url" in parts:
                 url, stored.host = address
                 stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
 
-        return await self._change(workspace_id, destination_id, user, changed, apply)
+        return await self._edit(
+            workspace_id, destination_id, user, document, changes, apply
+        )
 
     async def rotate_secret(
         self, workspace_id: RecordId, destination_id: str, user: User
@@ -384,14 +480,19 @@ class WebhookDestinationService:
         """From now on only the secret in use counts."""
         await self._manage(user, workspace_id)
         document = await self._destination_of(workspace_id, destination_id)
-        if not document.previous_secrets:
-            return await self._one(document)
 
-        def apply(stored: WebhookDestinationDocument) -> None:
+        def apply(stored: WebhookDestinationDocument, _parts: List[str]) -> None:
             stored.previous_secrets = []
 
-        return await self._change(
-            workspace_id, destination_id, user, ["previous_secrets"], apply
+        # decided on the locked row: a secret replaced a moment ago (say, by a
+        # colleague) is stopped too, not kept for its 24 hours
+        return await self._edit(
+            workspace_id,
+            destination_id,
+            user,
+            document,
+            lambda stored: ["previous_secrets"] if stored.previous_secrets else [],
+            apply,
         )
 
     async def delete_destination(
