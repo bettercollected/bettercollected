@@ -16,6 +16,7 @@ sent to it and no host is named for it.
 from __future__ import annotations
 
 import datetime as dt
+import hmac
 from dataclasses import dataclass, replace
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -98,6 +99,11 @@ class WebhookTargets:
     def of_destination(self, destination: WebhookDestinationDocument) -> Target:
         return _of_destination(destination, self._clock())
 
+    def of_own(self, hook: FormWebhookDocument) -> Target:
+        """The webhook's own address and secret, not a destination's: for a
+        change under the webhook's row lock, which looks up nothing else."""
+        return _of_webhook(hook, self._clock())
+
     async def of(self, hook: FormWebhookDocument) -> Optional[Target]:
         """The webhook's target, or None when its destination is not there."""
         return (await self.of_all([hook])).get(str(hook.id))
@@ -150,9 +156,13 @@ class WebhookTargets:
     def has_secret(self, target: Target, secret: str) -> bool:
         """Whether that is the secret in use (not when it cannot be read)."""
         try:
-            return self.secret(target) == secret
+            in_use = self.secret(target)
         except SecretUnreadable:
             return False
+        # compared in constant time, as secrets are
+        return in_use is not None and hmac.compare_digest(
+            in_use.encode(), secret.encode()
+        )
 
     def previous_secrets(self, target: Target) -> List[str]:
         """The replaced secrets that still count, in the order to try them. One

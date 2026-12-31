@@ -428,6 +428,9 @@ describe('deleting one', () => {
         expect(await screen.findByTestId('webhook-destination-in-use')).toHaveTextContent('IntakeUntitled form');
         expect(screen.getByRole('dialog', { name: 'CRM is still in use' })).toHaveTextContent('Webhooks of these forms use it.');
         expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+        // the pressed button went away: the focus is on the one that is left, and the reason is announced
+        await waitFor(() => expect(document.activeElement).toHaveTextContent('Close'));
+        expect(screen.getByRole('alert')).toHaveTextContent('Webhooks of these forms use it.');
         // asked again later, the refusal is forgotten
         fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button', { name: 'Close' })[0]);
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
