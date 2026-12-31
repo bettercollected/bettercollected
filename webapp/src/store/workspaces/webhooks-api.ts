@@ -35,6 +35,8 @@ export type WebhookFormat = 'envelope' | 'legacy_list' | 'slack' | 'discord';
 export interface Webhook {
     id: string;
     host: string;
+    /** The workspace's destination its address and secret come from; none: it has its own. */
+    destination?: { id: string; name: string } | null;
     enabled: boolean;
     fields: WebhookField[];
     /** Missing on a server older than 4.4: the signed envelope. */
@@ -44,15 +46,15 @@ export interface Webhook {
     condition?: ActionCondition | null;
     hasSecret: boolean;
     secretSetAt?: string | null;
-    /** Until when a secret it had before still counts. */
+    /** Until when a secret this webhook itself had before still counts (a destination's own are on the workspace's page). */
     previousSecretUntil?: string | null;
     createdAt?: string | null;
     updatedAt?: string | null;
 }
 
-/** The owner-facing view of one webhook: the only read that carries the address, to edit it. */
+/** The owner-facing view of one webhook: the only read that carries the address, to edit it. None for one that uses a destination. */
 export interface WebhookDetail extends Webhook {
-    url: string;
+    url?: string | null;
 }
 
 /** An answer that generated a secret: the only place it is. */
@@ -64,8 +66,10 @@ export interface WebhookWithSecret extends Webhook {
 export type SavedWebhook = Webhook & { secret?: string };
 
 export interface WebhookInput {
+    /** An address of its own, or `destinationId`: one of the two. */
     url?: string;
-    /** The signing secret to use. Left out: one is generated, or the present one stays. */
+    destinationId?: string;
+    /** The signing secret to use with an address of its own. Left out: one is generated, or the present one stays. */
     secret?: string;
     fields?: Array<{ source: string; key?: string | null }>;
     enabled?: boolean;

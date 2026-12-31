@@ -68,6 +68,7 @@ describe('webhook destinations', () => {
     it.each([
         ['a new address', () => endpoints.updateWebhookDestination.initiate({ ...shared, body: { url: 'https://new.example.com/in' } })],
         ['a rotated secret', () => endpoints.rotateWebhookDestinationSecret.initiate(shared)],
+        ['a webhook that starts to use one', () => endpoints.updateWebhook.initiate({ ...hook, body: { destinationId: 'd1' } })],
         ['a deleted webhook', () => endpoints.deleteWebhook.initiate(hook)]
     ])('refresh with the webhooks of the forms after %s', async (_name, change) => {
         const store = makeStore();

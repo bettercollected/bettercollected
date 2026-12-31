@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePermission } from '@app/models/enums/workspace-permission';
 import '@app/shared/hocs/i18n-provider';
 import { store } from '@app/store/store';
-import type { Webhook, WebhookVariable } from '@app/store/workspaces/webhooks-api';
+import type { Webhook, WebhookDestination, WebhookVariable } from '@app/store/workspaces/webhooks-api';
 import { axeViolations } from '@app/test/axe';
 
 import FormWebhooksSection, { WebhooksSettings } from './webhooks-section';
@@ -28,6 +28,7 @@ const hooksState: { data: Webhook[] | undefined; isLoading: boolean; isError: bo
 const variablesState: { data: WebhookVariable[] | undefined; isLoading: boolean; isError: boolean } = { data: [], isLoading: false, isError: false };
 const detailState: { data: any; isLoading: boolean; isError: boolean; error?: any } = { data: undefined, isLoading: false, isError: false };
 const detailCalls: any[] = [];
+const destinationsState: { data: WebhookDestination[] | undefined; isError: boolean; refetch: () => void } = { data: [], isError: false, refetch: vi.fn() };
 const createMock = vi.fn();
 const updateMock = vi.fn();
 const deleteMock = vi.fn();
@@ -48,6 +49,7 @@ vi.mock('@app/store/workspaces/webhooks-api', async (importOriginal) => {
         },
         useGetWebhookDeliveriesQuery: () => ({ data: { items: [], total: 0 }, isLoading: false, isError: false }),
         useGetWebhookAuditQuery: () => ({ data: undefined, isError: false }),
+        useGetWebhookDestinationsQuery: () => destinationsState,
         useStopOldWebhookSecretsMutation: () => [stopOldMock, { isLoading: false }],
         useCreateWebhookMutation: () => [createMock, { isLoading: false }],
         useUpdateWebhookMutation: () => [updateMock, { isLoading: false }],
@@ -98,6 +100,8 @@ beforeEach(() => {
     detailState.error = undefined;
     detailCalls.length = 0;
     variablesState.data = variables;
+    destinationsState.data = [];
+    destinationsState.isError = false;
     permissions = new Set([WorkspacePermission.WORKSPACE_MANAGE, WorkspacePermission.FORM_EDIT]);
     [createMock, updateMock, deleteMock, rotateMock, testMock, stopOldMock, resetMock].forEach((m) => m.mockReset());
 });
@@ -523,6 +527,16 @@ describe('the list', () => {
         expect(screen.getByLabelText('Address to send to')).toHaveValue('');
     });
 
+    it('says why the address was refused when too many were checked, which has nothing to do with test events', async () => {
+        createMock.mockReturnValue(fail(429, 'rate_limited'));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        await addWebhook();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Too many addresses were checked.');
+        updateMock.mockReturnValue(fail(429, 'rate_limited'));
+        fireEvent.click(within(screen.getByTestId('webhook-w2')).getByRole('switch'));
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Too many addresses were checked.'));
+    });
+
     it('speaks Dutch in the same register as the dashboard', async () => {
         await i18n.changeLanguage('nl');
         render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
@@ -659,7 +673,233 @@ describe('webhooks that came from built-in actions', () => {
     });
 });
 
+const destination = (over: Partial<WebhookDestination> = {}): WebhookDestination => ({ id: 'd1', name: 'CRM', host: 'crm.example.com', forms: [], ...over });
 const OWN = 'my-own-signing-secret-0001';
+
+describe('a destination of the workspace', () => {
+    const shared = () => hook({ host: 'crm.example.com', destination: { id: 'd1', name: 'CRM' } });
+
+    it('is offered next to an address of the form itself, which stays the first choice', async () => {
+        destinationsState.data = [destination(), destination({ id: 'd2', name: 'ERP', host: 'erp.example.com' })];
+        createMock.mockReturnValue(ok({ ...hook(), secret: 'whsec_abcdef' }));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        const to = screen.getByLabelText('Send to');
+        expect(
+            within(to)
+                .getAllByRole('option')
+                .map((o) => o.textContent)
+        ).toEqual(['CRM (crm.example.com)', 'ERP (erp.example.com)', 'An address for this form only']);
+        expect(to).toHaveValue('');
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+        await waitFor(() => expect(createMock).toHaveBeenCalled());
+        expect(createMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/in', fields: [], enabled: true, condition: null });
+    });
+
+    it('is not asked about while the workspace has none, but the page that keeps them is linked', () => {
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        expect(screen.getByRole('link', { name: 'Webhook destinations' })).toHaveAttribute('href', '/acme/dashboard/webhooks');
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        expect(screen.queryByLabelText('Send to')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Address to send to')).toBeInTheDocument();
+    });
+
+    it("is sent by its id, without an address or a secret, and the questions stay the form's own", async () => {
+        destinationsState.data = [destination()];
+        createMock.mockReturnValue(ok(shared()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        // what was typed for an address of its own is not sent along
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        fireEvent.change(screen.getByLabelText('Signing secret (optional)'), { target: { value: OWN } });
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'd1' } });
+        expect(screen.queryByLabelText('Address to send to')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Signing secret (optional)')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Send to')).toHaveAccessibleDescription('Signed with the secret of this destination. Respondents see only the host name crm.example.com.');
+        fireEvent.click(screen.getByLabelText('Full name'));
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+        await waitFor(() => expect(createMock).toHaveBeenCalled());
+        expect(createMock.mock.calls[0][0].body).toEqual({ destinationId: 'd1', fields: [{ source: 'name', key: 'name' }], enabled: true, condition: null });
+        expect(await screen.findByText('The webhook for crm.example.com was saved.')).toBeInTheDocument();
+        expect(screen.queryByTestId('webhook-secret-once')).not.toBeInTheDocument();
+    });
+
+    it('is named in the list, linked to its page, and its secret is not rotated here', () => {
+        hooksState.data = [shared(), hook({ id: 'w2' })];
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        const card = screen.getByTestId('webhook-w1');
+        expect(screen.getByTestId('webhook-uses-w1')).toHaveTextContent('Destination: CRM');
+        expect(within(card).getByRole('link', { name: 'CRM' })).toHaveAttribute('href', '/acme/dashboard/webhooks');
+        expect(within(card).queryByRole('button', { name: /Rotate the secret/ })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('webhook-uses-w2')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('webhook-w2')).getByRole('button', { name: /Rotate the secret/ })).toBeInTheDocument();
+    });
+
+    it('is left for an address of the form itself, whose new secret is shown once', async () => {
+        hooksState.data = [shared()];
+        destinationsState.data = [destination()];
+        detailState.data = { ...shared(), url: null };
+        updateMock.mockReturnValue(ok({ ...hook(), secret: 'whsec_generated' }));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for crm.example.com' }));
+        expect(screen.getByLabelText('Send to')).toHaveValue('d1');
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: '' } });
+        // the destination's address and secret are not the form's to take along
+        expect(screen.getByLabelText('Address to send to')).toHaveValue('');
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveAccessibleDescription(/Leave this empty and we create one/);
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(screen.getByText('Enter the address to send to.')).toBeInTheDocument();
+        expect(updateMock).not.toHaveBeenCalled();
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock.mock.calls[0][0].body).toMatchObject({ url: 'https://hooks.example.org/in' }));
+        expect('destinationId' in updateMock.mock.calls[0][0].body).toBe(false);
+        const notice = await screen.findByTestId('webhook-secret-once');
+        expect(within(notice).getByLabelText('Signing secret')).toHaveValue('whsec_generated');
+        expect(within(notice).getByRole('heading', { name: 'Signing secret for hooks.example.org' })).toHaveFocus();
+    });
+
+    it('stays chosen while the list of destinations has not arrived', async () => {
+        hooksState.data = [shared()];
+        destinationsState.data = undefined;
+        detailState.data = { ...shared(), url: null };
+        updateMock.mockReturnValue(ok(shared()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for crm.example.com' }));
+        expect(screen.getByLabelText('Send to')).toHaveValue('d1');
+        fireEvent.click(screen.getByLabelText('Age'));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock).toHaveBeenCalled());
+        // nothing was chosen here: where it sends is not part of the change
+        expect(Object.keys(updateMock.mock.calls[0][0].body)).toEqual(['fields']);
+    });
+
+    it('cannot be offered when the list of them could not be read: that is said, and tried again on request', () => {
+        destinationsState.data = undefined;
+        destinationsState.isError = true;
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        expect(screen.queryByLabelText('Send to')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('The destinations could not be loaded.');
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        expect(destinationsState.refetch).toHaveBeenCalled();
+        // once it was read, a failure to read it again takes nothing away
+        destinationsState.data = [destination()];
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        expect(screen.getByLabelText('Send to')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it.each([
+        ['to one', () => hook(), 'https://hooks.example.org/in', () => shared(), null],
+        ['away from one', () => shared(), null, () => hook(), 'https://theirs.example.org/in']
+    ])('is not undone by a form that was open while a colleague moved the webhook %s', async (_way, before, url, after, theirs) => {
+        destinationsState.data = [destination()];
+        hooksState.data = [before()];
+        detailState.data = { ...before(), url };
+        updateMock.mockReturnValue(ok(after()));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: /Edit the webhook/ }));
+        fireEvent.click(screen.getByLabelText('Age'));
+        hooksState.data = [after()];
+        detailState.data = { ...after(), url: theirs };
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock).toHaveBeenCalled());
+        const { body } = updateMock.mock.calls[0][0];
+        expect(Object.keys(body)).toEqual(['fields']);
+        expect(body.fields).toHaveLength(2);
+    });
+
+    it('that is gone by now is said next to the choice', async () => {
+        destinationsState.data = [destination()];
+        createMock.mockReturnValue(fail(404, 'destination_not_found'));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'd1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+        expect(await screen.findByText(/This destination no longer exists/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Send to')).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Send to')).toHaveFocus();
+        // the list was read again since; an address of the form itself is the answer to it
+        destinationsState.data = [];
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        expect(screen.queryByText(/This destination no longer exists/)).not.toBeInTheDocument();
+    });
+
+    it('that a colleague deletes while it is chosen is said too, also when it was the only one', () => {
+        destinationsState.data = [destination()];
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'd1' } });
+        screen.getByLabelText('Send to').focus();
+        destinationsState.data = [];
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        expect(screen.getByLabelText('Send to')).toHaveAccessibleDescription(/This destination no longer exists/);
+        expect(screen.getByLabelText('Send to')).toHaveFocus();
+        // it is an address of the form itself then: with one, there is nothing left to say
+        expect(screen.getByLabelText('Send to')).toHaveValue('');
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        expect(screen.queryByText(/This destination no longer exists/)).not.toBeInTheDocument();
+    });
+
+    it('whose address cannot be read is named when the webhook is switched on', async () => {
+        hooksState.data = [{ ...shared(), enabled: false }, hook({ id: 'w2', enabled: false })];
+        updateMock.mockReturnValue(fail(409, 'url_unreadable'));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(within(screen.getByTestId('webhook-w1')).getByRole('switch'));
+        expect(await screen.findByText(/The address of this destination could not be read/)).toBeInTheDocument();
+        fireEvent.click(within(screen.getByTestId('webhook-w2')).getByRole('switch'));
+        expect(await screen.findByText(/The address of this webhook could not be read/)).toBeInTheDocument();
+        // what is not about an address is said of the webhook, as before
+        updateMock.mockReturnValue(fail(404));
+        fireEvent.click(within(screen.getByTestId('webhook-w1')).getByRole('switch'));
+        expect(await screen.findByText(/This webhook no longer exists/)).toBeInTheDocument();
+    });
+
+    it.each([
+        ['unreachable', 422, 'That address does not resolve.'],
+        ['not_allowed', 422, 'That address points to a private network'],
+        ['url_unreadable', 409, 'The address of this destination could not be read.']
+    ])('whose address is refused (%s) says so next to the choice, as there is no address field', async (code, status, text) => {
+        destinationsState.data = [destination()];
+        createMock.mockReturnValue(fail(status, code));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'd1' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+        expect(await screen.findByText(new RegExp(text))).toBeInTheDocument();
+        expect(screen.getByLabelText('Send to')).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Send to')).toHaveFocus();
+    });
+
+    it('is not a choice for a message of a built-in action', () => {
+        destinationsState.data = [destination()];
+        for (const format of ['legacy_list', 'slack'] as const) {
+            hooksState.data = [hook({ format, fields: [], hasSecret: format === 'legacy_list' })];
+            detailState.data = { ...hooksState.data[0], url: 'https://hooks.example.org/in' };
+            const { unmount } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+            fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+            expect(screen.queryByLabelText('Send to')).not.toBeInTheDocument();
+            expect(screen.getByLabelText('Address to send to')).toBeInTheDocument();
+            unmount();
+        }
+    });
+
+    it('has no accessibility violations, in English and Dutch', async () => {
+        hooksState.data = [shared()];
+        destinationsState.data = [destination()];
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        fireEvent.change(screen.getByLabelText('Send to'), { target: { value: 'd1' } });
+        expect(await axeViolations(document.body)).toEqual([]);
+        await i18n.changeLanguage('nl');
+        expect(screen.getByLabelText('Versturen naar')).toHaveAccessibleDescription(/Ondertekend met het geheim van deze bestemming/);
+        expect(await axeViolations(document.body)).toEqual([]);
+    });
+});
 
 describe('a signing secret of your own', () => {
     const startAdding = (secret: string) => {
@@ -728,6 +968,36 @@ describe('a signing secret of your own', () => {
         expect(updateMock.mock.calls[0][0].body).toEqual({ secret: OWN });
     });
 
+    it.each([
+        [OWN, true],
+        ['too-short', false]
+    ])('that was typed is still seen after looking at a destination and coming back (%s)', async (typed, valid) => {
+        hooksState.data = [hook()];
+        detailState.data = { ...hook({ secretSetAt: '2026-12-01T09:00:00Z' }), url: 'https://hooks.example.org/in' };
+        destinationsState.data = [destination()];
+        updateMock.mockReturnValue(ok(hook()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Enter another secret' }));
+        fireEvent.change(screen.getByLabelText('Signing secret (optional)'), { target: { value: typed } });
+        const to = screen.getByLabelText('Send to');
+        to.focus();
+        fireEvent.change(to, { target: { value: 'd1' } });
+        fireEvent.change(to, { target: { value: '' } });
+        // saving replaces the secret with it, so it is not hidden behind the date of the one in use
+        const field = screen.getByLabelText('Signing secret (optional)');
+        expect(field).toHaveValue(typed);
+        expect(field).toHaveAccessibleDescription(/The present secret keeps working for 24 hours/);
+        expect(to).toHaveFocus();
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        if (valid) await waitFor(() => expect(updateMock.mock.calls[0][0].body.secret).toBe(typed));
+        else {
+            expect(field).toHaveAccessibleDescription(/Use 24 to 256 letters/);
+            expect(field).toHaveFocus();
+            expect(updateMock).not.toHaveBeenCalled();
+        }
+    });
+
     it('says that the present one does not count at another host', () => {
         hooksState.data = [hook()];
         detailState.data = { ...hook({ secretSetAt: '2026-12-01T09:00:00Z' }), url: 'https://hooks.example.org/in' };
@@ -744,6 +1014,20 @@ describe('a signing secret of your own', () => {
         // half an address
         goTo('https://');
         expect(field).toHaveAccessibleDescription(/The present secret keeps working for 24 hours/);
+    });
+
+    it('is made for a webhook that lost its secret when its address is saved again, or on request', async () => {
+        // what a release from before destinations leaves of one that is changed there
+        hooksState.data = [hook({ hasSecret: false })];
+        detailState.data = { ...hooksState.data[0], url: 'https://hooks.example.org/in' };
+        updateMock.mockReturnValue(ok({ ...hook(), secret: 'whsec_generated' }));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        expect(screen.getByRole('button', { name: 'Rotate the secret of the webhook for hooks.example.org' })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveAccessibleDescription(/Leave this empty and we create one/);
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/in' }));
+        expect(await screen.findByTestId('webhook-secret-once')).toBeInTheDocument();
     });
 
     it('is not asked for a Slack message, which is not signed', () => {
@@ -774,6 +1058,17 @@ describe('an old secret that still works', () => {
         fireEvent.click(within(confirm).getByRole('button', { name: 'Stop the old secret' }));
         await waitFor(() => expect(stopOldMock).toHaveBeenCalledWith({ workspaceId: 'ws1', formId: 'f1', webhookId: 'w1' }));
         expect(await screen.findByText('The old secret for hooks.example.org no longer works.')).toBeInTheDocument();
+    });
+
+    it("is the webhook's own when it uses a destination by now, whose old secret is another one", async () => {
+        hooksState.data = [hook({ previousSecretUntil: '2026-12-31T10:15:00Z', destination: { id: 'd1', name: 'CRM' } })];
+        stopOldMock.mockReturnValue(ok(hook()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the old secret of the webhook for hooks.example.org' }));
+        const confirm = screen.getByRole('alertdialog');
+        expect(confirm).toHaveTextContent('Stop the secret this webhook had before it used CRM?');
+        fireEvent.click(within(confirm).getByRole('button', { name: 'Stop the old secret' }));
+        expect(await screen.findByText('The secret this webhook had before it used CRM no longer works.')).toBeInTheDocument();
     });
 
     it('has no accessibility violations, in English and Dutch', async () => {

@@ -2,7 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 
 import enBuilder from '../../public/locales/en/builder.json';
 import nlBuilder from '../../public/locales/nl/builder.json';
-import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, destinationErrorKey, errorCodeOf, errorField, errorKey, formatDuration, hostOf, isSigned, isValidKey, isValidSecret, urlProblem, urlProblemKey } from './webhooks';
+import {
+    DELIVERY_ERROR_CODES,
+    ERROR_CODES,
+    addressErrorKey,
+    andForget,
+    defaultKeyOf,
+    deliveryErrorKey,
+    destinationErrorKey,
+    errorCodeOf,
+    errorField,
+    errorKey,
+    formatDuration,
+    hostOf,
+    isSigned,
+    isValidKey,
+    isValidSecret,
+    urlProblem,
+    urlProblemKey
+} from './webhooks';
 
 describe('urlProblem', () => {
     it.each([
@@ -57,6 +75,7 @@ describe('names, codes and keys', () => {
         for (const code of ['invalid_url', 'not_https', 'not_allowed', 'unreachable']) expect(errorField(code)).toBe('url');
         for (const code of ['invalid_key', 'file_not_sent', 'unknown_variable']) expect(errorField(code)).toBe('fields');
         expect(errorField('invalid_secret')).toBe('secret');
+        expect(errorField('destination_not_found')).toBe('destination');
         for (const code of ['invalid_name', 'name_taken']) expect(errorField(code)).toBe('name');
         expect(errorField('webhooks_off')).toBeNull();
     });
@@ -92,6 +111,21 @@ describe('names, codes and keys', () => {
                     key.split('.').reduce((node, part) => node?.[part], tree),
                     key
                 ).toBeTruthy();
+    });
+
+    it("speaks of a destination when the address of a form's webhook is its destination's", () => {
+        expect(addressErrorKey('url_unreadable', true)).toBe('WEBHOOKS.DESTINATIONS.URL_UNREADABLE');
+        expect(addressErrorKey('url_unreadable', false)).toBe('WEBHOOKS.ERROR.url_unreadable');
+        // the webhook that was saved is gone, not its destination; and no test event was sent
+        for (const usesDestination of [true, false]) {
+            expect(addressErrorKey('not_found', usesDestination)).toBe('WEBHOOKS.ERROR.not_found');
+            expect(addressErrorKey('rate_limited', usesDestination)).toBe('WEBHOOKS.DESTINATIONS.RATE_LIMITED');
+        }
+        // a delivery does not say whether its webhook used one, so its texts name both
+        for (const code of ['secret_unreadable', 'url_unreadable'] as const) {
+            expect(enBuilder.WEBHOOKS.DELIVERIES.ERROR[code]).toMatch(/webhook.*destination/);
+            expect(nlBuilder.WEBHOOKS.DELIVERIES.ERROR[code]).toMatch(/webhook.*bestemming/);
+        }
     });
 
     it('takes the answer of a request out of the query cache once it is there, refused or not', async () => {

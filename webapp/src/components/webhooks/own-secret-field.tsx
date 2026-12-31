@@ -31,7 +31,8 @@ interface Props {
  */
 export default function OwnSecretField({ id, value, onChange, error, stored = false, setAt, elsewhere = false, inputRef }: Props) {
     const { t, i18n } = useTranslation('builder');
-    // open from the start with something typed: it must be seen, since saving replaces the secret with it
+    // open from the start with something typed: a form takes this field away while a destination is chosen, and what
+    // it still holds then must be seen, since saving replaces the secret with it
     const [replacing, setReplacing] = useState(value !== '');
     const own = useRef<HTMLInputElement>(null);
     const input = inputRef ?? own;
