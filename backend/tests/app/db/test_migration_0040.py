@@ -49,11 +49,14 @@ def test_upgrade_adds_the_table_and_downgrade_removes_only_it(scratch_url):
 
     command.upgrade(config, "0040")
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == [TABLE]
-    # exactly what the models declare, but for what 0041 and 0042 add (the spam check's counts, the MCP OAuth tables)
+    # exactly what the models declare, but for what 0041, 0042 and 0043 add (the spam check's counts, the MCP OAuth tables, the webhook destinations)
     assert [
         d
         for d in asyncio.run(_diff(scratch_url))
-        if "captcha_daily_counts" not in repr(d) and "oauth_" not in repr(d)
+        if "captcha_daily_counts" not in repr(d)
+        and "oauth_" not in repr(d)
+        and "webhook_destinations" not in repr(d)
+        and "destination_id" not in repr(d)
     ] == []
 
     # the spine columns are read from the document

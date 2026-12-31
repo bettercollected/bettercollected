@@ -55,7 +55,12 @@ def test_upgrade_adds_the_tables_and_downgrade_removes_only_them(scratch_url):
 
     command.upgrade(config, "0042")
     assert sorted(set(asyncio.run(_tables(scratch_url))) - set(before)) == TABLES
-    assert asyncio.run(_diff(scratch_url)) == []  # exactly what the models declare
+    # exactly what the models declare, but for what 0043 adds (the webhook destinations)
+    assert [
+        d
+        for d in asyncio.run(_diff(scratch_url))
+        if "webhook_destinations" not in repr(d) and "destination_id" not in repr(d)
+    ] == []
 
     # the spine columns are read from the document
     _run(scratch_url, _token(T1))

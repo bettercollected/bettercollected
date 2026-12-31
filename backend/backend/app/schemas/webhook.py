@@ -1,8 +1,9 @@
 """Stored records of form webhooks (``services/webhooks``): a form's webhooks,
-the log of every delivery (the action log, shared with the email actions of
-``services/email_actions``) and the audit trail of changes to a form's webhooks. None of them holds an answer, a response body or a secret in
-the clear: the secret is sealed, the log keeps ids, a status and counters, the
-audit trail names the fields that changed.
+the destinations a workspace keeps for them, the log of every delivery (the
+action log, shared with the email actions of ``services/email_actions``) and the
+audit trail of changes to a form's webhooks. None of them holds an answer, a
+response body or a secret in the clear: the secret is sealed, the log keeps ids,
+a status and counters, the audit trail names the fields that changed.
 """
 
 import datetime as dt
@@ -57,6 +58,31 @@ class PreviousSecret(BaseModel):
     _tz = field_validator("until")(_utc)
 
 
+class WebhookDestinationDocument(Record):
+    """An address and a signing secret a workspace keeps for the webhooks of its
+    forms (``services/webhooks/destinations.py``). Sealed like a webhook's own,
+    in envelopes that name the workspace and this destination. A webhook that
+    uses it stores its id only, so a change here holds for every form."""
+
+    workspace_id: RecordId
+    name: str
+    # the folded name: a name is unique per workspace (revision 0043)
+    name_key: str
+    url_sealed: str
+    # its host, in clear, for the lists and the respondent's privacy panel
+    host: str
+    secret_sealed: Optional[str] = None
+    secret_set_at: Optional[dt.datetime] = None
+    previous_secrets: List[PreviousSecret] = []
+    created_by: Optional[str] = None
+    updated_by: Optional[str] = None
+
+    _tz = field_validator("secret_set_at")(_utc)
+
+    class Settings:
+        name = "workspace_webhook_destinations"
+
+
 class FormWebhookDocument(Record):
     """A destination a workspace's admins registered for one form.
     ``url_sealed`` is the sealed address and ``secret_sealed`` the sealed signing secret (``services/registration/
@@ -65,6 +91,11 @@ class FormWebhookDocument(Record):
 
     workspace_id: RecordId
     form_id: str
+    # the workspace's destination it sends to (``WebhookDestinationDocument``).
+    # It then has no address and no secret of its own: ``url_sealed`` and
+    # ``host`` are empty and ``secret_sealed`` is None. They are read from the
+    # destination each time they are needed (``services/webhooks/targets.py``)
+    destination_id: Optional[str] = None
     # the normalised address (https, ASCII host), sealed: it can hold a token
     # (``services/webhooks/sealing.py``); never returned by the list, logged or queued
     url_sealed: str
@@ -76,8 +107,9 @@ class FormWebhookDocument(Record):
     condition: Optional[ActionCondition] = None
     secret_sealed: Optional[str] = None
     secret_set_at: Optional[dt.datetime] = None
-    # secrets that were replaced and still count for a while: the receiver may
-    # not know the new one yet
+    # secrets it signed with before that still count for a while, its own (also
+    # after it moved to a destination) or those of a destination it left: the
+    # receiver may not know the new one yet
     previous_secrets: List[PreviousSecret] = []
     created_by: Optional[str] = None
     updated_by: Optional[str] = None

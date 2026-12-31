@@ -1119,17 +1119,18 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
 - Code in `services/webhooks/` (`guard.py` address rules, `sender.py` the signed POST, `payload.py` body and signature,
   `retry.py` the schedule, `service.py` the logic, `targets.py` where a webhook sends and what signs it, `signing.py` the
   secret, `checks.py` the check of an address and how a request is refused), tables `form_webhooks`, `action_logs`,
-  `webhook_audit_entries` (revision 0024), router `controllers/webhooks_router.py`. No creator code: it runs in the backend
-  jobs worker on the **`webhooks` queue** (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the
-  actions executor. `bc_jobs_exec` must stay unable to see or queue it (`jobs/schema.py`, the RLS test in
+  `webhook_audit_entries` (revision 0024), `workspace_webhook_destinations` (revision 0043: addresses the workspace's forms
+  can share), router `controllers/webhooks_router.py`. No creator code: it runs in the backend jobs worker on the
+  **`webhooks` queue** (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the actions
+  executor. `bc_jobs_exec` must stay unable to see or queue it (`jobs/schema.py`, the RLS test in
   `tests/app/jobs/test_executor_role.py`): any new queue is invisible to it by default, keep it that way.
 - Open the address or the secret of a stored webhook through `WebhookTargets` only (`targets.py`).
 - A secret is replaced through `signing.replace` only: the one before then counts for 24 hours, for the host it was
   used with, and `_send` tries it after a refusal (never after a timeout or a 5xx). An entered secret is checked by the
   service (`signing.entered`), never by the request model; only an answer that **generated** a secret returns one.
-- Write a stored webhook with the repository's `change(apply)`: it holds the row's lock, so an edit cannot undo a rotation or
-  bring a deleted row back. The one exception is `migrate_builtins apply`, which writes the rows it derives from the old
-  actions as a whole.
+- Write a stored webhook or destination with the repository's `change(apply)`: it holds the row's lock, so an edit cannot
+  undo a rotation or bring a deleted row back. Deleting a destination and starting to use it lock the same row. The one
+  exception is `migrate_builtins apply`, which writes the rows it derives from the old actions as a whole.
 - The address is sealed (`services/webhooks/sealing.py`, `url_sealed`; only `host` in clear). Only `get_webhook` (the
   owner-facing detail read) returns it. Otherwise it is opened only to send (the delivery job), to check it again before a
   webhook is switched on, to compare it with an entered one (`has_url`), by `migrate_builtins verify` and by the key
@@ -1145,7 +1146,7 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
   `postgres/ensure-admin-roles.sh`), the old secrets (`previous_secrets`) included.
 - Tests: `tests/app/webhooks/` (SSRF matrix `test_guard.py`, delivery, retries, rebinding and erasure
   `test_delivery.py`, secrets, audit, log, purge, privacy `test_api.py`, roles `test_permissions.py`, replacing a secret
-  `test_secrets.py`).
+  `test_secrets.py`, storing the workspace's destinations `test_destination_storage.py`).
 
 ## Form versions page (list, compare, restore)
 

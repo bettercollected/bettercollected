@@ -8,6 +8,7 @@ from sqlalchemy import delete
 
 from backend.app.container import container
 from backend.app.exceptions import HTTPException
+from backend.app.models.workspace import WorkspaceFormSettings
 from backend.app.services.webhooks import payload
 from backend.app.services.webhooks.service import FieldDto, WebhookCreateDto
 from tests.app.controllers.data import testUser
@@ -25,6 +26,17 @@ async def make_webhook(workspace, form, fields=("name", "age"), user=testUser, *
     return await container.webhook_service().create_webhook(
         workspace.id, form.form_id, WebhookCreateDto(**values), user
     )
+
+
+async def put_in_workspace(workspace_id, *form_ids):
+    """Forms the workspace has, as far as a webhook on them is concerned."""
+    for form_id in form_ids:
+        await container.workspace_form_repo().save_workspace_form(
+            workspace_id=workspace_id,
+            form_id=form_id,
+            user_id="u1",
+            workspace_form_settings=WorkspaceFormSettings(custom_url=form_id),
+        )
 
 
 async def meanwhile(repo, row_id, change, other):

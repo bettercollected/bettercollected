@@ -246,6 +246,20 @@ def test_form_fields_cover_every_registered_meta():
     assert {f.name: f.kind for f in taskform.fields_for(selftest_slow.META)}["decline"] == "bool"
 
 
+def test_every_choice_of_a_list_can_be_ticked_at_once():
+    lists = [
+        (meta, fields, field)
+        for meta in catalog.all_meta({"ADMIN_TASKS_SELFTEST": "1"})
+        for fields in [taskform.fields_for(meta)]
+        for field in fields
+        if field.kind == "multi"
+    ]
+    assert lists
+    for meta, fields, field in lists:
+        ticked = {field.choice_name(choice): "on" for choice in field.choices}
+        assert field.name not in taskform.parse(meta, fields, ticked).bad, (meta.name, field.name)
+
+
 def test_unsupported_shapes_render_nothing_and_block_a_required_one():
     from typing import Union
 

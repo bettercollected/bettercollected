@@ -109,6 +109,8 @@ NOT_IMPORTED_TABLES = (
     "oauth_grants",
     "oauth_codes",
     "oauth_tokens",
+    # the addresses a workspace keeps for its forms' webhooks
+    "workspace_webhook_destinations",
 )
 
 

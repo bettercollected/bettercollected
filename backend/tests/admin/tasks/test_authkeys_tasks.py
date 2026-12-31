@@ -52,6 +52,7 @@ FORM = "65e5501d00000000000000f1"
 ACTION = "65e5501d00000000000000c1"
 SERVICE = "65e5501d00000000000000d1"
 HOOK = "65e5501d00000000000000e1"
+SHARED = "65e5501d00000000000000e3"
 USER = "65e5501d00000000000000b1"
 FACTOR = "65e5501d00000000000000b2"
 CREDENTIAL = json.dumps({"token": "access-1", "refresh_token": "refresh-1", "scopes": "x"})
@@ -215,6 +216,18 @@ async def seed(key: str = OLD_F) -> Seeded:
         # one it replaced, which still counts for a day
         previous_secrets=[replaced(crypto, HOOK, "hook-secret-0")],
     )
+    seeded.ids["workspace_webhook_destinations"] = await insert(
+        "workspace_webhook_destinations",
+        workspace_id=WS,
+        name="crm",
+        name_key="crm",
+        url_sealed=webhook_sealing.seal_url(crypto, WS, SHARED, "https://shared.example/h"),
+        secret_sealed=registration_secrets.seal(crypto, WS, SHARED, "shared-secret-2"),
+        previous_secrets=[
+            replaced(crypto, SHARED, "shared-secret-1"),
+            replaced(crypto, SHARED, "shared-secret-0"),
+        ],
+    )
     seeded.ids["user_totp_factors"] = await insert(
         "user_totp_factors",
         user_id=USER,
@@ -244,10 +257,14 @@ def check_round_trip(docs: dict, crypto: Crypto) -> None:
     hook = docs["form_webhooks"]
     assert webhook_sealing.unseal_url(crypto, WS, HOOK, hook["url_sealed"]) == "https://hook.example/h?k=1"
     assert registration_secrets.unseal(crypto, WS, HOOK, hook["secret_sealed"]) == "hook-secret-1"
-    # so does the secret it replaced
-    (kept,) = hook["previous_secrets"]
-    assert registration_secrets.unseal(crypto, WS, HOOK, kept["sealed"]) == "hook-secret-0"
-    assert kept["host"] == "hook.example" and kept["until"].startswith("2126")
+    shared = docs["workspace_webhook_destinations"]
+    assert webhook_sealing.unseal_url(crypto, WS, SHARED, shared["url_sealed"]) == "https://shared.example/h"
+    assert registration_secrets.unseal(crypto, WS, SHARED, shared["secret_sealed"]) == "shared-secret-2"
+    # so do the secrets they replaced
+    for owner, record, names in ((HOOK, hook, ["hook-secret-0"]), (SHARED, shared, ["shared-secret-1", "shared-secret-0"])):
+        kept = record["previous_secrets"]
+        assert [registration_secrets.unseal(crypto, WS, owner, p["sealed"]) for p in kept] == names
+        assert all(p["host"] == "hook.example" and p["until"].startswith("2126") for p in kept)
     # the authenticator-app secret still opens through its bound envelope
     assert (
         totp_sealing.unseal_secret(crypto, USER, FACTOR, docs["user_totp_factors"]["secret_sealed"])
@@ -423,7 +440,7 @@ async def test_the_whole_aes_rotation_moves_every_value_and_the_old_key_is_not_n
     params = {"which": "aes", "primary_id": new_id, "external_consumers_updated": True}
     _, counted = await flow.run("authkeys.reencrypt", params, dry_run=True)
     assert counted["state"] == "succeeded", counted
-    assert counted["result"]["values_stale"] == 12  # 2+2 form secrets, 1+1 actions, 1 directory, 1 service, 3 webhook, 1 authenticator app
+    assert counted["result"]["values_stale"] == 16  # 2+2 form secrets, 1+1 actions, 1 directory, 1 service, 3 webhook, 4 destination, 1 authenticator app
     assert await all_docs(seeded) == before
     _, run = await flow.both("authkeys.reencrypt", params)
     assert run["state"] == "succeeded", run
@@ -528,13 +545,14 @@ async def test_the_dry_run_reports_what_will_move(world, flow):
     )
     result = meta.ScanResult.model_validate(counted["result"])
     # forms and versions: 2 sealed + 1 empty each; actions 1; workspace actions 1; scim 1;
-    # registration 1; webhooks 3; authenticator-app factors 1
+    # registration 1; webhooks 3; webhook destinations 4; authenticator-app factors 1
     assert (result.forms.values, result.forms.values_stale, result.forms.values_plain) == (2, 2, 1)
     assert result.form_versions.values_stale == 2 and result.actions.values_stale == 1
     assert result.workspace_actions.values_stale == 1 and result.scim_directories.values_stale == 1
     assert result.registration_services.values_stale == 1 and result.form_webhooks.values_stale == 3
+    assert result.workspace_webhook_destinations.values_stale == 4
     assert result.user_totp_factors.values_stale == 1
-    assert result.values_stale == 12 and result.values_unopenable == 0
+    assert result.values_stale == 16 and result.values_unopenable == 0
 
 
 # --------------------------------------------------- the signing secret, whole
