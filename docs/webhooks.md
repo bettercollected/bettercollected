@@ -1,6 +1,7 @@
 # Webhooks
 
-A form's owners and admins can send the answers of chosen questions to an https address of their own, as soon as a response is submitted. Off by default
+A form's owners and admins can send the answers of chosen questions to an https address of their own, as soon as a response is submitted. Forms that send
+to the same system can share its address and signing secret, as a [destination of the workspace](#destinations-of-the-workspace). Off by default
 (`WEBHOOKS_ENABLED`). Webhooks contain no creator code: they run in the backend's jobs worker, on their own queue, never in the actions executor.
 
 ## Switch
@@ -18,9 +19,9 @@ One webhook belongs to one form (at most 5 per form). It has:
 
 | Part | Rule |
 |---|---|
-| Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook or destination it belongs to, and its purpose). Only the host is kept in clear. The lists show the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
+| Address | Its own, or that of a [destination](#destinations-of-the-workspace) of the workspace, never both. https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook or destination it belongs to, and its purpose). Only the host is kept in clear. The lists show the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on or starts to use a destination, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
 | Questions | Which questions are sent and the name each gets in the body (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, unique). Hidden fields can be sent too. File questions cannot (webhooks never carry files); calculated values can; a repeating group is one list. A multiple choice answer is a list of the chosen options' texts. The newer question types are sent too, in the shape the public API answers them in (see [Values](#values)). |
-| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook or destination). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
+| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook or destination). No other response returns it. A webhook that uses a destination has no secret of its own: the destination's signs. See [Replacing a secret](#replacing-a-secret). |
 | Condition | Optional: it runs only when a condition on the answers holds, built in the form's logic conditions and evaluated by the server when the submission is queued (see [email actions](email-actions.md#conditions)). One that does not hold writes a `cancelled` log row (`condition_not_met`) and queues nothing. |
 | On or off | A switched-off webhook sends nothing; a test event may still be sent to it. |
 
@@ -30,19 +31,34 @@ answers).
 
 ## Destinations of the workspace
 
-A workspace whose forms send to one system can keep that system's address and signing secret once, as a **destination**: a name (1 to 100 characters, unique in
-the workspace), an https address and one signing secret, at most 50 per workspace.
+A workspace whose forms send to one system keeps that system's address and signing secret once, as a **destination**: a name (1 to 100 characters, unique in
+the workspace), an https address and one signing secret, at most 50 per workspace. A form's webhook then names the destination instead of an address of its
+own. The questions, their names, the condition and the on/off switch stay with the form.
 
-- **One in use cannot be deleted:** 409 `destination_in_use`, with the forms (`forms: [{formId, title}]`).
-- Its address follows the same rules as that of a webhook, and is checked and sealed in the same way.
+- **One change holds for every form.** The webhook stores the destination's id and nothing else of it; the address, the host and the secret are looked up each
+  time they are needed (`services/webhooks/targets.py`). So a new address or secret counts at once for the deliveries, the lists and the respondents' privacy
+  panels of all its forms. (Only a webhook that leaves a destination takes something along: the destination's secrets, for [24 hours](#replacing-a-secret).)
+- **Another host** cancels the deliveries still waiting for the old one (`destination_changed`), as it does for a webhook's own address. A new path on the same
+  host does not: they go to the new path.
+- **One in use cannot be deleted:** 409 `destination_in_use`, with the forms (`forms: [{formId, title}]`). A webhook that is switched off counts too.
+- **A webhook can move** to a destination and back to an address of its own. Back there it gets a new secret of its own, in that answer once, unless one was
+  entered with the address.
+- Only a webhook in the `envelope` [format](#formats) can use one (422 `format_has_no_destination`). What a built-in action became keeps its own address until it
+  is switched to the signed format, which a Slack or Discord webhook cannot be.
+- A destination of another workspace does not exist for a form: 404 `destination_not_found`, the same as for one that was deleted.
+- Webhooks from before destinations existed keep their own address and secret. Nothing moves by itself.
+- **Going back to an older release:** one from before destinations sends nothing for a webhook that uses one (`secret_unreadable`, `destination_changed`), also
+  not later. Do not change such a webhook there: saving it drops the destination and the [replaced secrets](#replacing-a-secret). Choose the destination again
+  afterwards, or enter an address: a webhook that has no secret then gets one, in that answer once.
 
 Creating, changing and deleting a destination is recorded in the workspace's [audit log](audit-log.md): its id and the names of what changed (`name`, `url`,
-`secret`, `previous_secrets`), never a value.
+`secret`, `previous_secrets`), never a value. The two webhooks of two forms on one destination are signed with the same secret; `form_id` in the body says which
+form a delivery comes from.
 
 ## Replacing a secret
 
-A receiver that still has the old secret is not cut off. After a secret of a webhook or a destination is rotated, or another one is entered, the one before
-keeps working for **24 hours**:
+A receiver that still has the old secret is not cut off. After a secret is rotated, another one is entered or a webhook starts to use a destination or leaves
+one, the secret that was used until then keeps working for **24 hours**:
 
 - Every delivery is signed with the **new** secret. When the receiver refuses it (a 4xx other than 408 and 429), the same delivery (same id, same body) is sent
   again at once, signed with the old one.
@@ -54,7 +70,8 @@ keeps working for **24 hours**:
   for the host it was used with: at another host it does not count.
 
 **A secret that leaked:** rotate it, give the receiver the new one, then choose "Stop the old secret" (`POST .../stop-old-secrets`). From then on only the
-secret in use counts. Without that the old one stops by itself after the 24 hours; the daily purge then removes it.
+secret in use counts. Without that the old one stops by itself after the 24 hours; the daily purge then removes it. A webhook that left a destination less than
+24 hours ago keeps its own copy of the destination's secrets: stop the old secret there too.
 
 ## What is sent
 
@@ -122,7 +139,7 @@ Headers:
 
 | Header | Value |
 |---|---|
-| `X-Bettercollected-Signature` | `sha256=` + hex HMAC-SHA256 of `<timestamp>.<body>` with the webhook's secret |
+| `X-Bettercollected-Signature` | `sha256=` + hex HMAC-SHA256 of `<timestamp>.<body>` with the secret of the webhook or its destination |
 | `X-Bettercollected-Timestamp` | Unix seconds when this attempt was sent |
 | `X-Bettercollected-Delivery` | The delivery id, the same on every attempt: a receiver that stores it can drop a repeat |
 | `X-Bettercollected-Event` | `submission` or `test` |
@@ -175,13 +192,13 @@ destination's `Retry-After` when that is longer (capped at one hour).
 Timeouts of a request: 5 s to connect, 10 s per read or write, 20 s in all. Every attempt of one delivery uses the same delivery id and the same body, unless the
 questions or the format of the webhook are changed in between. When that happens during an attempt, nothing more is sent in it (`webhook_changed`) and the next one builds
 the new body, so a new address never gets what was chosen for the one before. A delivery is
-bound to the host it was queued for (the one the respondent was shown): if the webhook's address points to another host by the time an attempt runs, the delivery is cancelled (`destination_changed`) and nothing is sent, also for a retry. It is idempotent on its (webhook, response) pair: a repeated hand-off from the submit path never queues it twice, and a queued job is claimed atomically, so two
+bound to the host it was queued for (the one the respondent was shown): if the address of the webhook or its destination points to another host by the time an attempt runs, the delivery is cancelled (`destination_changed`) and nothing is sent, also for a retry. It is idempotent on its (webhook, response) pair: a repeated hand-off from the submit path never queues it twice, and a queued job is claimed atomically, so two
 workers never send one delivery at the same time. A submission that was erased before the send is never sent (erasure wins over a late delivery). A pending
 delivery whose job was never queued, or whose worker died, is queued again by a sweep every 5 minutes.
 
 ## SSRF guard
 
-Applied when the address is saved, again when a webhook is switched on, and **at every connection**:
+Applied when the address is saved, again when a webhook is switched on or starts to use a destination, and **at every connection**:
 
 - https only; port 443 only (anything else would reach services that were never meant to be called from here); no user name or password; a fragment is dropped (it is never sent to a server); no dot
   segments or encoded slashes in the path; no whitespace, control characters or backslashes;
@@ -219,7 +236,7 @@ never with values, addresses or secrets, and shown as "Changes" next to the deli
 
 While the switch is on and a form has an enabled webhook, the respondent's privacy panel (English and Dutch) says that the answers are also sent to that
 address, by **host name** only, and that deleting a response here does not delete the copy there. The published form carries `webhookDestination:
-{"hosts": [...]}`, derived from the stored webhooks, never from a request.
+{"hosts": [...]}`, derived from the stored webhooks and the destinations they use, never from a request. The name of a destination is not shown to respondents.
 
 ## Where it runs, and what it cannot reach
 
@@ -233,7 +250,7 @@ address, by **host name** only, and that deleting a response here does not delet
 ## Limits and abuse
 
 - 5 webhooks per form; 50 destinations per workspace; 100 questions per webhook; bodies up to 1 MB.
-- Test events: 5 per webhook and 20 per workspace per minute, so one webhook cannot use up the workspace's budget; address checks (create, address edits, switching on, each of which resolves the name; webhooks and destinations together): 30 per workspace per minute, so the
+- Test events: 5 per webhook and 20 per workspace per minute, so one webhook cannot use up the workspace's budget; address checks (create, address edits, choosing a destination, switching on, each of which resolves the name; webhooks and destinations together): 30 per workspace per minute, so the
   answers "not public" / "does not resolve" cannot be used to probe names in bulk (429 `rate_limited` with `Retry-After`).
 - Deliveries are signed when they are sent, so one that was queued before a secret was replaced is signed with the new one. The extra requests of the 24 hours
   after that ([Replacing a secret](#replacing-a-secret)) follow a refusal only, never a timeout or a 5xx: one per old secret that still counts, and one with the
@@ -242,21 +259,21 @@ address, by **host name** only, and that deleting a response here does not delet
 - The destination can learn that a submission happened and the mapped answers, nothing else. The creator learns only a status code, a time and one of our
   codes, never a reply: a webhook is not a way to read an internal service.
 - Deliveries are sent by at most `JOBS_CONCURRENCY` (default 4) at a time per worker. Each request is bounded to 20 s. An attempt is one request; while
-  [replaced secrets](#replacing-a-secret) still count and the receiver refuses, it is one more for each, at most 4 in all and none that starts more than 40 s
-  after the first.
+  [replaced secrets](#replacing-a-secret) still count and the receiver refuses, it is one more for each, at most 7 in all (the secret in use, three of the
+  destination, three the webhook had of its own) and none that starts more than 40 s after the first.
 
 ## API (workspace staff, camelCase)
 
 | | |
 |---|---|
 | `GET /workspaces/{ws}/webhooks/status` | `{"enabled": bool}` (any member) |
-| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, questions, `format`, `allQuestions`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
-| `GET .../webhooks/{id}/detail` | one webhook with its address opened (to edit it); `workspace.manage` |
+| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, `destination` (`{id, name}`, or null for an address of its own), questions, `format`, `allQuestions`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
+| `GET .../webhooks/{id}/detail` | one webhook with its address opened (to edit it; null when it uses a destination); `workspace.manage` |
 | `GET .../webhooks/variables` | the form's questions that can be mapped |
-| `POST .../webhooks` | `{url, secret?, fields:[{source,key}], condition, enabled}` -> 201, with `secret` (once) when none was given |
-| `PATCH .../webhooks/{id}` | `{url?, secret?, fields?, condition?, enabled?, format?}` (a null in any field but `condition` counts as not given; `condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`) |
+| `POST .../webhooks` | `{url, secret?, fields:[{source,key}], condition, enabled}` -> 201, with `secret` (once) when none was given; or `destinationId` in place of `url` and `secret` (422 `url_or_destination` for both or neither) |
+| `PATCH .../webhooks/{id}` | `{url?, secret?, destinationId?, fields?, condition?, enabled?, format?}` (a null in any field but `condition` counts as not given; `url` on a webhook that uses a destination gives it an address of its own, `destinationId` moves it to a destination; `secret` on one that uses a destination: 422 `uses_destination`; `condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`; 409 `changed_meanwhile` when someone else moves it to or from a destination at the same moment) |
 | `DELETE .../webhooks/{id}` | 204 |
-| `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours |
+| `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours; 422 `uses_destination` when a destination signs |
 | `POST .../webhooks/{id}/stop-old-secrets` | ends that at once |
 | `POST .../webhooks/{id}/test` | queues a real, signed delivery of sample data; returns its log row |
 | `GET .../webhooks/deliveries?status=&limit=&offset=` | the delivery log |

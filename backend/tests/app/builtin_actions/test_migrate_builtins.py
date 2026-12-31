@@ -18,7 +18,9 @@ from backend.app.services.builtin_actions import migrate
 from backend.app.services.registration import client
 from backend.app.services.webhooks import formats
 from backend.app.services.webhooks.sealing import unseal_url
+from backend.app.services.webhooks.service import WebhookUpdateDto
 from backend.config import settings
+from backend.db.models import WebhookDestinationRow
 from backend import migrate_builtins
 from tests.app.controllers.data import testUser
 from tests.app.email_actions.conftest import (  # noqa: F401 - fixtures
@@ -32,7 +34,7 @@ from tests.app.registration.conftest import memory_jobs  # noqa: F401
 from tests.app.registration.helpers import publish, submit
 from tests.app.registration.tls_server import PUBLIC_ADDRESS
 from tests.app.webhooks.conftest import webhooks_on  # noqa: F401
-from tests.app.webhooks.helpers import meanwhile
+from tests.app.webhooks.helpers import make_destination, meanwhile
 
 pytestmark = pytest.mark.asyncio
 
@@ -382,11 +384,50 @@ async def test_verify_is_clean_after_apply_and_finds_a_missing_target(workspace)
     assert broken.counts["problem.webhook_missing"] == 1
 
 
+def problems(report):
+    return {k: v for k, v in report.counts.items() if k.startswith("problem.")}
+
+
 async def moved_webhook(workspace):
     setup_ = await setup(workspace, [("send_webhook", {"Webhook URL": HOOK}, True)])
     await tool().apply()
     (hook,) = await container.form_webhook_repo().list_for_form(workspace.id, setup_.form.form_id)
     return setup_.form, hook
+
+
+@pytest.mark.parametrize("part", ["url_sealed", "secret_sealed"])
+async def test_verify_finds_a_moved_webhook_whose_address_or_secret_cannot_be_read(workspace, part):
+    form, hook = await moved_webhook(workspace)
+    await container.form_webhook_repo().change(
+        workspace.id, form.form_id, hook.id, lambda stored: setattr(stored, part, "not ours")
+    )
+    assert problems(await tool().verify()) == {"problem.webhook_unreadable": 1}
+
+
+async def test_verify_reads_a_moved_webhook_that_uses_a_destination_from_there(workspace):
+    """It has no address and no secret of its own: that is no problem, one of
+    its destination that cannot be read is, and so is one that is gone."""
+    form, hook = await moved_webhook(workspace)
+    shared = await make_destination(workspace)
+    await container.webhook_service().update_webhook(
+        workspace.id,
+        form.form_id,
+        hook.id,
+        WebhookUpdateDto(format=formats.ENVELOPE, destination_id=shared.id),
+        testUser,
+    )
+    assert problems(await tool().verify()) == {}
+    command = migrate_builtins.build_parser().parse_args(["verify"])
+    assert await migrate_builtins.run(command, temporal=False) == 0
+
+    repo = container.webhook_destination_repo()
+    for part in ("url_sealed", "secret_sealed"):
+        kept = getattr(await repo.get(workspace.id, shared.id), part)
+        await repo.change(workspace.id, shared.id, lambda stored: setattr(stored, part, "not ours"))
+        assert problems(await tool().verify()) == {"problem.webhook_unreadable": 1}
+        await repo.change(workspace.id, shared.id, lambda stored: setattr(stored, part, kept))
+    await repo.delete_where(WebhookDestinationRow.id == shared.id)
+    assert problems(await tool().verify()) == {"problem.webhook_unreadable": 1}
 
 
 async def test_rollback_keeps_what_is_saved_on_a_webhook_at_that_moment(workspace):

@@ -126,7 +126,7 @@ and is not delivered twice.
 python -m backend.migrate_builtins verify
 ```
 
-Every moved action has its target, the target opens (address and secret), is on exactly when the old action was, and the old entry is off; the other way round, every moved webhook or email action has its source entry still marked (`problem.*_on_without_mark`: one is on while its old action is not marked, which would deliver twice; a switched-off one with no mark is only counted, as after a `rollback`). Exit 0 and no `problem.*` key.
+Every moved action has its target, the target opens (address and secret, those of its [destination](webhooks.md#destinations-of-the-workspace) when it uses one), is on exactly when the old action was, and the old entry is off; the other way round, every moved webhook or email action has its source entry still marked (`problem.*_on_without_mark`: one is on while its old action is not marked, which would deliver twice; a switched-off one with no mark is only counted, as after a `rollback`). Exit 0 and no `problem.*` key.
 
 ### 6. Observe
 

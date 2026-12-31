@@ -52,6 +52,11 @@ STAFF = ROLES_WITH[P.FORM_EDIT] | ROLES_WITH[P.AUDIT_READ]
 NEW = {"json": {"url": "https://case.example.org/new", "fields": [{"source": "name"}]}}
 
 
+def on(destination):
+    """A webhook of the form that sends to ``destination``."""
+    return lambda c: {"json": {"destinationId": c[destination]}}
+
+
 def name(value):
     return lambda c: {"json": {"name": value, "url": "https://case.example.org/d"}}
 
@@ -78,7 +83,7 @@ CASES = [
     Case("deliveries.other_form", "GET", W + "/forms/{other_form}/webhooks/deliveries", STAFF, ok=404),
     Case("stop", "POST", F + "/webhooks/{hook}/stop-old-secrets", MANAGE),
     Case("stop.other", "POST", F + "/webhooks/{other_hook}/stop-old-secrets", MANAGE, ok=404),
-    # the workspace's destinations
+    # the workspace's destinations, and a form's webhook on one
     Case("destinations", "GET", D, MANAGE),
     Case("destination", "GET", D + "/{shared}", MANAGE),
     Case("destination.create", "POST", D, MANAGE, name("New"), ok=201),
@@ -86,12 +91,16 @@ CASES = [
     Case("destination.rotate", "POST", D + "/{shared}/rotate-secret", MANAGE),
     Case("destination.stop", "POST", D + "/{shared}/stop-old-secrets", MANAGE),
     Case("destination.delete", "DELETE", D + "/{shared}", MANAGE, ok=204),
+    Case("destination.use", "POST", F + "/webhooks", MANAGE, on("shared"), ok=201),
+    Case("destination.move_to", "PATCH", F + "/webhooks/{hook}", MANAGE, on("shared")),
     # another workspace's destination is not there, whatever is asked of it
     Case("destination.other", "GET", D + "/{other_shared}", MANAGE, ok=404),
     Case("destination.other.update", "PATCH", D + "/{other_shared}", MANAGE, name("Mine"), ok=404),
     Case("destination.other.rotate", "POST", D + "/{other_shared}/rotate-secret", MANAGE, ok=404),
     Case("destination.other.stop", "POST", D + "/{other_shared}/stop-old-secrets", MANAGE, ok=404),
     Case("destination.other.delete", "DELETE", D + "/{other_shared}", MANAGE, ok=404),
+    Case("destination.other.use", "POST", F + "/webhooks", MANAGE, on("other_shared"), ok=404),
+    Case("destination.other.move_to", "PATCH", F + "/webhooks/{hook}", MANAGE, on("other_shared"), ok=404),
 ]
 
 

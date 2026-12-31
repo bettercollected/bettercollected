@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from backend.app.models.enum.permission import Permission
+from backend.app.repositories.postgres.webhooks import DestinationMissing
 from backend.config import settings
 from backend.app.schemas.webhook import (
     ActionCondition,
@@ -75,8 +76,8 @@ SWEEP_BATCH = 200
 MAX_WEBHOOKS_PER_FORM = 5
 MAX_FIELDS = 100
 # how often one attempt may send: with the secret in use, and after a refusal with
-# those the webhook had before
-MAX_REQUESTS = 1 + signing.MAX_PREVIOUS
+# those its destination and the webhook itself had before
+MAX_REQUESTS = 1 + 2 * signing.MAX_PREVIOUS
 # and how long it goes on after refusals: a receiver that takes its time to
 # refuse must not hold one of the worker's few slots with every one of them
 SEND_AGAIN_WITHIN = dt.timedelta(seconds=40)
@@ -103,11 +104,21 @@ class FieldDto(_CamelModel):
     key: Optional[str] = Field(None, max_length=64)
 
 
+class DestinationRefDto(_CamelModel):
+    """The workspace destination a webhook uses."""
+
+    id: str
+    name: str
+
+
 class WebhookDto(_CamelModel):
     """What the list shows: the host, never the address (it can hold a token)."""
 
     id: str
     host: str
+    # the workspace destination the host and the secret come from (None: the
+    # webhook has its own)
+    destination: Optional[DestinationRefDto] = None
     enabled: bool
     fields: List[FieldDto] = Field(default_factory=list)
     # runs only when it holds on the submitted answers (None: every submission)
@@ -121,7 +132,7 @@ class WebhookDto(_CamelModel):
     # the secret itself is returned once, by the answer that generated it
     has_secret: bool
     secret_set_at: Optional[dt.datetime] = None
-    # until when a secret it had before still counts
+    # until when a secret the webhook itself had before still counts
     previous_secret_until: Optional[dt.datetime] = None
     created_at: Optional[dt.datetime] = None
     updated_at: Optional[dt.datetime] = None
@@ -129,32 +140,38 @@ class WebhookDto(_CamelModel):
 
 class WebhookDetailDto(WebhookDto):
     """The owner-facing view of one webhook (to edit it): the address, opened
-    from its sealed form for ``workspace.manage`` only."""
+    from its sealed form for ``workspace.manage`` only. None when it uses a
+    destination: that one's own detail has it."""
 
-    url: str
+    url: Optional[str] = None
 
 
 class WebhookCreatedDto(WebhookDto):
-    """The answer to a create or a rotation that generated a secret: the only
-    responses that carry one."""
+    """The answer to a create, a change or a rotation that generated a secret:
+    the only responses that carry one."""
 
     secret: str = Field(..., repr=False)
 
 
-class WebhookCreateDto(_CamelModel):
-    url: str = Field(..., min_length=1, max_length=2048)
-    # to choose the signing secret (empty: one is generated). Checked by the
-    # service, as an error of this model would name the value; never returned
+class _WhereDto(_CamelModel):
+    """Where a webhook sends: an address of its own or one of the workspace's
+    destinations, never both."""
+
+    url: Optional[str] = Field(None, min_length=1, max_length=2048)
+    destination_id: Optional[str] = Field(None, min_length=1, max_length=64)
+    # to choose the signing secret of a webhook with its own address (empty: one
+    # is generated, or the present one stays). Checked by the service, as an
+    # error of this model would name the value; never returned
     secret: Optional[str] = Field(None, repr=False)
+
+
+class WebhookCreateDto(_WhereDto):
     fields: List[FieldDto] = Field(default_factory=list)
     enabled: bool = True
     condition: Optional[ActionCondition] = None
 
 
-class WebhookUpdateDto(_CamelModel):
-    url: Optional[str] = Field(None, min_length=1, max_length=2048)
-    # to replace the signing secret (empty: the present one stays), as above
-    secret: Optional[str] = Field(None, repr=False)
+class WebhookUpdateDto(_WhereDto):
     fields: Optional[List[FieldDto]] = None
     enabled: Optional[bool] = None
     # an explicit null removes the condition (``model_fields_set`` tells)
@@ -213,6 +230,23 @@ class StatusDto(_CamelModel):
     enabled: bool
 
 
+def _uses_destination() -> Exception:
+    return _refused(
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "uses_destination",
+        "This webhook uses a destination of the workspace: change the secret there.",
+    )
+
+
+def _no_destination() -> Exception:
+    """The same for a destination of another workspace and one that is gone."""
+    return _refused(
+        HTTPStatus.NOT_FOUND,
+        "destination_not_found",
+        "This webhook destination does not exist.",
+    )
+
+
 def _not_signed() -> Exception:
     return _refused(
         HTTPStatus.UNPROCESSABLE_ENTITY,
@@ -221,18 +255,27 @@ def _not_signed() -> Exception:
     )
 
 
-def _webhook_dto(document: FormWebhookDocument, now: dt.datetime) -> WebhookDto:
+def _webhook_dto(
+    document: FormWebhookDocument, target: Optional[Target], now: dt.datetime
+) -> WebhookDto:
     return WebhookDto(
         id=str(document.id),
-        host=document.host,
+        host=target.host if target else "",
+        destination=(
+            DestinationRefDto(id=target.destination_id, name=target.destination_name)
+            if target and target.destination_id
+            else None
+        ),
         enabled=document.enabled,
         fields=[FieldDto(source=f.source, key=f.key) for f in document.fields],
         condition=document.condition,
         format=document.format,
         all_questions=document.all_questions,
-        has_secret=bool(document.secret_sealed),
-        secret_set_at=document.secret_set_at,
-        previous_secret_until=signing.valid_until(document, document.host, now),
+        has_secret=bool(target and target.secret_sealed),
+        secret_set_at=target.secret_set_at if target else None,
+        previous_secret_until=(
+            signing.valid_until(document, target.host, now) if target else None
+        ),
         created_at=document.created_at,
         updated_at=document.updated_at,
     )
@@ -309,8 +352,9 @@ class WebhookService:
         self._authorization = authorization_service
         self._webhooks = webhook_repo
         self._destinations = destination_repo
-        # what a webhook sends to and signs with is opened there, nowhere else
-        self._targets = WebhookTargets(crypto, lambda: self._clock())
+        # the address and the secret of a webhook, its own or its destination's:
+        # read them here, never from the stored webhook
+        self._targets = WebhookTargets(destination_repo, crypto, lambda: self._clock())
         self._logs = log_repo
         self._audit = audit_repo
         self._workspace_forms = workspace_form_repo
@@ -386,15 +430,14 @@ class WebhookService:
         self, workspace_id: RecordId, form_id: str, user: User
     ) -> List[WebhookDto]:
         await self._manage(user, workspace_id, form_id)
+        documents = await self._webhooks.list_for_form(workspace_id, form_id)
+        targets = await self._targets.of_all(documents)
         now = self._clock()
-        return [
-            _webhook_dto(d, now)
-            for d in await self._webhooks.list_for_form(workspace_id, form_id)
-        ]
+        return [_webhook_dto(d, targets.get(str(d.id)), now) for d in documents]
 
-    def _open_url(self, document: FormWebhookDocument) -> str:
+    def _open_url(self, target: Target) -> str:
         try:
-            return self._targets.url(self._targets.of(document))
+            return self._targets.url(target)
         except SecretUnreadable:
             raise _refused(
                 HTTPStatus.CONFLICT,
@@ -410,8 +453,22 @@ class WebhookService:
         await self._manage(user, workspace_id, form_id)
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
         return WebhookDetailDto(
-            **_webhook_dto(document, self._clock()).model_dump(),
-            url=self._open_url(document),
+            **(await self._dto(document)).model_dump(),
+            url=(
+                None
+                if document.destination_id
+                else self._open_url(await self._target_of(document))
+            ),
+        )
+
+    async def _check_again(self, document: FormWebhookDocument, format_: str) -> None:
+        """The address the webhook is about to send to, checked now and not
+        trusted from when it was saved."""
+        await checked_url(
+            self._limiter,
+            self._open_url(await self._target_of(document)),
+            document.workspace_id,
+            format_,
         )
 
     async def _checked_fields(self, form, items: List[FieldDto]) -> List[WebhookField]:
@@ -470,6 +527,7 @@ class WebhookService:
     ) -> None:
         """One audit entry (names of what changed, never values) and a log line
         with ids."""
+        target = await self._targets.of(document)
         await self._audit.add(
             WebhookAuditDocument(
                 workspace_id=document.workspace_id,
@@ -478,7 +536,7 @@ class WebhookService:
                 event=event,
                 actor_id=str(user.id),
                 changed=changed or [],
-                host=document.host,
+                host=target.host if target else None,
             )
         )
         logger.info(
@@ -501,7 +559,11 @@ class WebhookService:
         """The secret is in the answer only when it was generated here."""
         await self._manage(user, workspace_id, form_id)
         refuse_when_off()
+        if (request.url is None) == (request.destination_id is None):
+            raise self._one_address()
         entered = signing.entered(request.secret)
+        if entered and request.destination_id is not None:
+            raise _uses_destination()
         if (
             await self._webhooks.count_for_form(workspace_id, form_id)
             >= MAX_WEBHOOKS_PER_FORM
@@ -511,37 +573,71 @@ class WebhookService:
                 "too_many_webhooks",
                 f"At most {MAX_WEBHOOKS_PER_FORM} webhooks per form.",
             )
-        url, host = await checked_url(self._limiter, request.url, workspace_id)
-        form = await self._form_for_variables(form_id)
-        fields = await self._checked_fields(form, request.fields)
-        condition = action_conditions.checked_condition(form, request.condition)
         document = FormWebhookDocument(
             workspace_id=workspace_id,
             form_id=str(form_id),
+            destination_id=request.destination_id,
             url_sealed="",
-            host=host,
+            host="",
             enabled=request.enabled,
-            fields=fields,
-            condition=condition,
             created_by=str(user.id),
             updated_by=str(user.id),
         )
         document.ensure_id()
-        document.url_sealed = seal_url(self._crypto, workspace_id, document.id, url)
-        secret, now = entered or signing.new_secret(), self._clock()
-        signing.replace(document, self._crypto, secret, now)
-        document = await self._webhooks.save(document)
+        generated: Optional[str] = None
+        if request.url is None:
+            await self._check_again(document, formats.ENVELOPE)
+        else:
+            url, host = await checked_url(self._limiter, request.url, workspace_id)
+            if not entered:
+                generated = signing.new_secret()
+            signing.replace(
+                document, self._crypto, entered or generated, self._clock()
+            )
+            document.url_sealed = seal_url(self._crypto, workspace_id, document.id, url)
+            document.host = host
+        form = await self._form_for_variables(form_id)
+        document.fields = await self._checked_fields(form, request.fields)
+        document.condition = action_conditions.checked_condition(
+            form, request.condition
+        )
+        try:
+            document = await self._webhooks.save(document)
+        except DestinationMissing:
+            raise _no_destination()
         await self._record(document, "created", user)
-        shown = _webhook_dto(document, now)
-        if entered:
+        return await self._answer(document, generated)
+
+    @staticmethod
+    def _one_address() -> Exception:
+        return _refused(
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            "url_or_destination",
+            "Give an address or a destination, one of the two.",
+        )
+
+    async def _dto(self, document: FormWebhookDocument) -> WebhookDto:
+        return _webhook_dto(document, await self._targets.of(document), self._clock())
+
+    async def _answer(
+        self, document: FormWebhookDocument, generated: Optional[str]
+    ) -> WebhookDto:
+        shown = await self._dto(document)
+        if generated is None:
             return shown
-        return WebhookCreatedDto(**shown.model_dump(), secret=secret)
+        return WebhookCreatedDto(**shown.model_dump(), secret=generated)
 
     async def _webhook_of(self, workspace_id, form_id, webhook_id) -> FormWebhookDocument:
         document = await self._webhooks.get(workspace_id, form_id, webhook_id)
         if document is None:
             raise _not_found()
         return document
+
+    async def _target_of(self, document: FormWebhookDocument) -> Target:
+        target = await self._targets.of(document)
+        if target is None:
+            raise _no_destination()
+        return target
 
     async def _change(
         self,
@@ -550,7 +646,12 @@ class WebhookService:
         webhook_id: str,
         apply: Callable[[FormWebhookDocument], None],
     ) -> FormWebhookDocument:
-        document = await self._webhooks.change(workspace_id, form_id, webhook_id, apply)
+        try:
+            document = await self._webhooks.change(
+                workspace_id, form_id, webhook_id, apply
+            )
+        except DestinationMissing:
+            raise _no_destination()
         if document is None:
             raise _not_found()
         return document
@@ -563,8 +664,13 @@ class WebhookService:
         request: WebhookUpdateDto,
         user: User,
     ) -> WebhookDto:
+        """The secret is in the answer only when one was generated: a webhook
+        that has none of its own (it leaves a destination, or lost it) gets one
+        with its address."""
         await self._manage(user, workspace_id, form_id)
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
+        if request.url is not None and request.destination_id is not None:
+            raise self._one_address()
         secret = signing.entered(request.secret)
         enabling = request.enabled is True
         if enabling:
@@ -585,28 +691,55 @@ class WebhookService:
             # to, unless the creator picks questions in the same request
             values["all_questions"] = request.fields is None
             changed.append("format")
-        address: Optional[Tuple[str, str]] = None  # a new one: (url, host)
-        if request.url is not None:
+
+        moves_to: Optional[str] = None  # a destination of the workspace
+        address: Optional[Tuple[str, str]] = None  # its own, new: (url, host)
+        generated: Optional[str] = None
+        if request.destination_id not in (None, document.destination_id):
+            if format_ != formats.ENVELOPE:
+                raise _refused(
+                    HTTPStatus.UNPROCESSABLE_ENTITY,
+                    "format_has_no_destination",
+                    "Only a webhook in the signed format can use a destination.",
+                )
+            moves_to = request.destination_id
+            await self._check_again(
+                document.model_copy(update={"destination_id": moves_to}), format_
+            )
+            changed.append("destination")
+        elif request.url is not None:
             address = await checked_url(
                 self._limiter, request.url, workspace_id, format_
             )
-            if self._targets.has_url(self._targets.of(document), address[0]):
+            if document.destination_id:
+                changed += ["destination", "url"]
+            elif self._targets.has_url(await self._target_of(document), address[0]):
                 address = None
             else:
                 changed.append("url")
+            if (
+                secret is None
+                and format_ in formats.SIGNED
+                and not document.secret_sealed
+            ):
+                # it signed with the secret of a destination until now, or lost
+                # its own (docs/webhooks.md, "Going back to an older release")
+                secret = generated = signing.new_secret()
         elif enabling and not document.enabled:
-            # switched on: the address is checked again, not trusted from when
-            # it was saved
-            await checked_url(
-                self._limiter, self._open_url(document), workspace_id, format_
-            )
+            await self._check_again(document, format_)
+
         if secret is not None:
+            if moves_to or (document.destination_id and address is None):
+                raise _uses_destination()
             if format_ not in formats.SIGNED:
                 raise _not_signed()
-            if self._targets.has_secret(self._targets.of(document), secret):
+            if not document.destination_id and self._targets.has_secret(
+                await self._target_of(document), secret
+            ):
                 secret = None
             else:
                 changed.append("secret")
+
         if request.fields is not None:
             if format_ != formats.ENVELOPE:
                 raise _refused(
@@ -634,16 +767,37 @@ class WebhookService:
         if request.enabled is not None and request.enabled != document.enabled:
             values["enabled"] = request.enabled
             changed.append("enabled")
-        now = self._clock()
         if not changed:
-            return _webhook_dto(document, now)
+            return await self._dto(document)
+        now = self._clock()
+        left = None  # the destination it stops using
+        if document.destination_id and (moves_to or address):
+            left = await self._destinations.get(workspace_id, document.destination_id)
 
         def apply(stored: FormWebhookDocument) -> None:
+            if (
+                moves_to or address or secret
+            ) and stored.destination_id != document.destination_id:
+                raise _refused(
+                    HTTPStatus.CONFLICT,
+                    "changed_meanwhile",
+                    "Someone else changed this webhook. Reload it and try again.",
+                )
+            if left is not None:
+                signing.leave(stored, left, self._crypto, now)
+            if moves_to:
+                signing.retire(stored, now)
+                stored.destination_id = moves_to
+                stored.url_sealed = stored.host = ""
             if secret is not None:
                 signing.replace(stored, self._crypto, secret, now)
             if address is not None:
-                url, stored.host = address
-                stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
+                url, host = address
+                stored.destination_id = None
+                stored.url_sealed = seal_url(
+                    self._crypto, workspace_id, stored.id, url
+                )
+                stored.host = host
             for name, value in values.items():
                 setattr(stored, name, value)
             stored.updated_by = str(user.id)
@@ -655,7 +809,7 @@ class WebhookService:
             )
         else:
             await self._record(document, "updated", user, changed)
-        return _webhook_dto(document, now)
+        return await self._answer(document, generated)
 
     async def rotate_secret(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
@@ -666,6 +820,8 @@ class WebhookService:
         secret, now = signing.new_secret(), self._clock()
 
         def apply(stored: FormWebhookDocument) -> None:
+            if stored.destination_id:
+                raise _uses_destination()
             if stored.format not in formats.SIGNED:
                 raise _not_signed()
             signing.replace(stored, self._crypto, secret, now)
@@ -673,14 +829,13 @@ class WebhookService:
 
         document = await self._change(workspace_id, form_id, webhook_id, apply)
         await self._record(document, "secret_rotated", user)
-        return WebhookCreatedDto(
-            **_webhook_dto(document, now).model_dump(), secret=secret
-        )
+        return await self._answer(document, secret)
 
     async def stop_old_secrets(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
     ) -> WebhookDto:
-        """From now on only the secret in use counts."""
+        """From now on only the secret in use counts, whatever the webhook had
+        before. A destination's own are stopped in the workspace."""
         await self._manage(user, workspace_id, form_id)
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
         if document.previous_secrets:
@@ -691,7 +846,7 @@ class WebhookService:
 
             document = await self._change(workspace_id, form_id, webhook_id, apply)
             await self._record(document, "updated", user, ["previous_secrets"])
-        return _webhook_dto(document, self._clock())
+        return await self._dto(document)
 
     async def delete_webhook(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
@@ -724,10 +879,10 @@ class WebhookService:
             workspace_id, form_id, statuses=wanted, limit=limit, offset=max(0, offset)
         )
         total = await self._logs.count_for_form(workspace_id, form_id, wanted)
-        hosts = {
-            str(w.id): w.host
-            for w in await self._webhooks.list_for_form(workspace_id, form_id)
-        }
+        targets = await self._targets.of_all(
+            await self._webhooks.list_for_form(workspace_id, form_id)
+        )
+        hosts = {webhook_id: target.host for webhook_id, target in targets.items()}
         return DeliveryPageDto(
             items=[_delivery_dto(d, hosts) for d in items], total=total
         )
@@ -778,12 +933,16 @@ class WebhookService:
         )
         if association is None:
             return None
-        hosts: List[str] = []
-        for hook in await self._webhooks.list_for_form(
-            workspace_id, association.form_id
-        ):
-            if hook.enabled and hook.host not in hosts:
-                hosts.append(hook.host)
+        enabled = [
+            hook
+            for hook in await self._webhooks.list_for_form(
+                workspace_id, association.form_id
+            )
+            if hook.enabled
+        ]
+        targets = await self._targets.of_all(enabled)
+        # each host once, in the order of the webhooks
+        hosts = list(dict.fromkeys(target.host for target in targets.values()))
         return {"hosts": hosts} if hosts else None
 
     # ------------------------------------------------------------ test event
@@ -814,17 +973,18 @@ class WebhookService:
             TEST_WINDOW_SECONDS,
             "Too many test events; try again later.",
         )
+        target = await self._target_of(document)
         log = await self._logs.create(
             ActionLogDocument(
                 workspace_id=workspace_id,
                 form_id=str(form_id),
                 action_id=str(document.id),
                 event=payload.EVENT_TEST,
-                host=document.host,
+                host=target.host,
             )
         )
         await self._queue(log)
-        return _delivery_dto(log, {str(document.id): document.host})
+        return _delivery_dto(log, {})
 
     # -------------------------------------------------------- on submission
 
@@ -865,11 +1025,16 @@ class WebhookService:
         try:
             if not webhooks_enabled():
                 return queued
-            for hook in await self._webhooks.list_for_form(workspace_id, form_id):
+            hooks = await self._webhooks.list_for_form(workspace_id, form_id)
+            targets = await self._targets.of_all(hooks)
+            for hook in hooks:
                 if not hook.enabled:
                     continue
                 if hook.created_via and hook.source_action_id in executor_handled:
                     continue
+                # without a target the row says so once it runs (``_attempt``)
+                target = targets.get(str(hook.id))
+                host = target.host if target else None
                 runs, code = action_conditions.conditions_hold(
                     hook.condition, form, answers or {}
                 )
@@ -881,7 +1046,7 @@ class WebhookService:
                             action_id=str(hook.id),
                             event=payload.EVENT_SUBMISSION,
                             response_id=str(response_id),
-                            host=hook.host,
+                            host=host,
                             status=LogStatus.CANCELLED,
                             last_error_code=code,
                             finished_at=self._clock(),
@@ -895,7 +1060,7 @@ class WebhookService:
                         action_id=str(hook.id),
                         event=payload.EVENT_SUBMISSION,
                         response_id=str(response_id),
-                        host=hook.host,
+                        host=host,
                     )
                 )
                 if log is None:
@@ -1024,10 +1189,11 @@ class WebhookService:
         hook = await self._hook_for(log)
         if hook is None:
             return await self._cancel(log, "disabled")
-        if hook.host != log.host:
+        target = await self._targets.of(hook)
+        if target is None or target.host != log.host:
             return await self._cancel(log, "destination_changed")
         # what cannot be sent at all fails before any answer is opened
-        self._opened(self._targets.of(hook), hook.format)
+        self._opened(target, hook.format)
         response_id: Optional[str] = None
         submitted_at: Optional[str] = None
         source: Optional[str] = None
@@ -1235,7 +1401,8 @@ class WebhookService:
                 )
                 return Outcome("gone")
         hook = await self._hook_for(log)
-        if hook is None or hook.host != log.host:
+        target = None if hook is None else await self._targets.of(hook)
+        if target is None or target.host != log.host:
             if refusal is not None:
                 raise refusal
             return await self._cancel(
@@ -1243,7 +1410,7 @@ class WebhookService:
             )
         if _content(hook) != _content(built_for):
             raise client.SendFailed("webhook_changed", permanent=False)
-        return self._targets.of(hook)
+        return target
 
     @staticmethod
     def _open_answers(workspace_id, response):
