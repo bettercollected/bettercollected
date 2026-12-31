@@ -99,6 +99,13 @@ describe('Deliveries', () => {
         expect(screen.getByTestId('webhook-delivery-r1')).toHaveTextContent('Next attempt:');
     });
 
+    it('says when the receiver accepted a delivery only with the old secret', () => {
+        set([delivery({ id: 'o1', status: 'delivered', lastErrorCode: null, lastHttpStatus: 200, previousSecretUsed: true }), delivery({ id: 'n1', status: 'delivered', lastErrorCode: null, lastHttpStatus: 200, previousSecretUsed: false })]);
+        render(<WebhookDeliveries workspaceId="ws1" formId="f1" />, { wrapper });
+        expect(screen.getByTestId('webhook-delivery-o1')).toHaveTextContent('Your system refused the new signing secret and accepted the old one.');
+        expect(screen.getByTestId('webhook-delivery-n1')).not.toHaveTextContent('secret');
+    });
+
     it('has a sentence for every code the server can store', () => {
         for (const code of DELIVERY_ERROR_CODES) {
             set([delivery({ lastErrorCode: code, lastHttpStatus: 502 })]);
@@ -174,6 +181,15 @@ describe('Deliveries', () => {
         expect(list).toHaveTextContent('address, questions');
         expect(list).toHaveTextContent('Webhook added');
         expect(screen.getByRole('button', { name: 'Hide changes' })).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('names every part of a webhook that a change can touch', () => {
+        const parts = ['url', 'previous_secrets', 'fields', 'condition', 'format', 'all_questions', 'enabled'];
+        for (const tree of [enBuilder.WEBHOOKS as any, nlBuilder.WEBHOOKS as any]) for (const part of parts) expect(tree.CHANGES.FIELD[part], part).toBeTruthy();
+        auditState.data = [{ id: 'a1', webhookId: 'w1', event: 'updated', actorId: 'u1', changed: ['url', 'previous_secrets'], host: 'crm.example.com', createdAt: '2026-10-26T10:00:00Z' }];
+        render(<WebhookDeliveries workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Show changes' }));
+        expect(screen.getByRole('list', { name: 'Changes to the webhooks' })).toHaveTextContent('address, old secret stopped');
     });
 
     it('speaks Dutch', async () => {

@@ -132,6 +132,20 @@ class WebhooksRouter(Routable):
             workspace_id, form_id, webhook_id, user
         )
 
+    @post("/{workspace_id}/forms/{form_id}/webhooks/{webhook_id}/stop-old-secrets")
+    async def stop_old_secrets(
+        self,
+        workspace_id: RecordId,
+        form_id: str,
+        webhook_id: str,
+        user: User = Depends(get_full_user),
+    ) -> WebhookDto:
+        """After a rotation the secret before it still counts for 24 hours: end
+        that now."""
+        return await container.webhook_service().stop_old_secrets(
+            workspace_id, form_id, webhook_id, user
+        )
+
     @post(
         "/{workspace_id}/forms/{form_id}/webhooks/{webhook_id}/test",
         responses={429: {"description": "Too many test events (rate_limited)."}},

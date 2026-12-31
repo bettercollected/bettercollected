@@ -5,7 +5,8 @@ webhooks, the action log and the audit trail. Queries use the spine columns of
 import datetime as dt
 from typing import Callable, Iterable, List, Optional, Sequence
 
-from sqlalchemy import false, or_, select, update
+from sqlalchemy import cast, false, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from backend.app.schemas.webhook import (
@@ -25,7 +26,47 @@ def _id(value) -> str:
     return str(value)
 
 
-class PostgresFormWebhookRepository(RecordRepository):
+class _SecretsRepository(RecordRepository):
+    """A table whose documents hold a signing secret and the ones it replaced
+    (``previous_secrets``). A change is made to the stored document under its
+    row lock, never to a copy read earlier: an edit cannot bring back a secret
+    that was replaced or stopped meanwhile, nor a row that was deleted."""
+
+    async def drop_expired_secrets(self, now: dt.datetime) -> int:
+        """Remove the replaced secrets whose time is over; how many went. Each
+        row is read again under its lock, so a change made meanwhile is kept.
+        Once a day over a small table: the secrets are looked for in the doc, no
+        column repeats them."""
+        async with self._session() as session:
+            ids = (
+                (
+                    await session.execute(
+                        select(self.row.id)
+                        # rows from before the field have no such key: not matched
+                        .where(self.row.doc["previous_secrets"] != cast([], JSONB))
+                        .order_by(self.row.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        dropped = 0
+        for row_id in ids:
+            async with self._session() as session, session.begin():
+                stored = await self._locked(session, self.row.id == row_id)
+                if stored is None:
+                    continue
+                valid = [s for s in stored.previous_secrets if s.until > now]
+                if len(valid) == len(stored.previous_secrets):
+                    continue
+                dropped += len(stored.previous_secrets) - len(valid)
+                stored.previous_secrets = valid
+                # housekeeping, not an edit: ``updated_at`` stays as it is
+                await session.execute(self._upsert_statement(row_values(stored)))
+        return dropped
+
+
+class PostgresFormWebhookRepository(_SecretsRepository):
     row = FormWebhookRow
     document = FormWebhookDocument
 
@@ -72,11 +113,7 @@ class PostgresFormWebhookRepository(RecordRepository):
         apply: Callable[[FormWebhookDocument], None],
     ) -> Optional[FormWebhookDocument]:
         """Apply ``apply(stored)`` (a plain function; what it raises undoes the
-        change) to the stored webhook and write it. None when there is none.
-
-        The row is locked, and it is not a copy read earlier that is changed: an
-        edit cannot undo a rotation of the secret made meanwhile, nor bring back
-        a webhook that was deleted."""
+        change) to the stored webhook and write it. None when there is none."""
         async with self._session() as session, session.begin():
             stored = await self._locked(
                 session, *self._is(workspace_id, form_id, webhook_id)

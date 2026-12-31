@@ -46,7 +46,7 @@ one of them to the new key:
 | `actions`, `workspace_actions` | an action's own secrets and a workspace's copy of its credential |
 | `scim_directories` | the secret SCIM webhooks are signed with |
 | `registration_services` | the secret of a registration service |
-| `form_webhooks` | a webhook's address and signing secret |
+| `form_webhooks` | a webhook's address, its signing secret and the secrets it replaced in the last 24 hours |
 | `user_totp_factors` | the shared secret of an account's authenticator app (second factor) |
 
 Short-lived values (OAuth and single sign-on state, sign-in codes, template preview tokens) need

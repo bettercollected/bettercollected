@@ -54,7 +54,8 @@ from backend.app.services.registration.secrets import SecretUnreadable, seal, un
 from backend.app.services.webhooks import formats, guard
 from backend.app.services.webhooks.mode import webhooks_enabled
 from backend.app.services.webhooks.sealing import seal_url, unseal_url
-from backend.app.services.webhooks.service import MAX_WEBHOOKS_PER_FORM, new_secret
+from backend.app.services.webhooks.service import MAX_WEBHOOKS_PER_FORM
+from backend.app.services.webhooks.signing import new_secret
 from backend.config import settings
 from backend.db.models import (
     FormEmailActionRow,

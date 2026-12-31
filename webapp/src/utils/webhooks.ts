@@ -44,6 +44,7 @@ export const DELIVERY_ERROR_CODES = [
     'answers_unreadable',
     'disabled',
     'destination_changed',
+    'webhook_changed',
     'internal_error',
     'condition_not_met',
     'condition_invalid'
@@ -120,6 +121,16 @@ export const sendsEveryQuestionByFormat = (format?: string | null) => !!format &
 
 export const defaultKeyOf = (source: string) => source.replace(/[^A-Za-z0-9_]/g, '_');
 export const isValidKey = (key: string) => KEY_PATTERN.test(key);
+
+/**
+ * The answer of a mutation, taken out of the query cache: it stays there as long as the page is open, and may have a
+ * signing secret. Not with the `reset` of the hook: the one a handler has is from before its request, and knows nothing of it.
+ */
+export async function andForget<T>(request: Promise<T> & { reset: () => void }): Promise<T> {
+    const response = await request;
+    request.reset();
+    return response;
+}
 
 export const WAITING_STATUSES = ['pending', 'in_progress', 'retrying'] as const;
 

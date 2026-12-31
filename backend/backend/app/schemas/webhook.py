@@ -44,6 +44,19 @@ class ActionCondition(BaseModel):
     conditions: List[FieldLogicCondition] = []
 
 
+class PreviousSecret(BaseModel):
+    """A signing secret that was replaced. Until ``until``, a delivery that the
+    receiver at ``host`` refuses is sent again signed with it
+    (``services/webhooks/signing.py``). Sealed exactly like the secret in use."""
+
+    sealed: str
+    # the host it was used with: it signs for no other
+    host: str
+    until: dt.datetime
+
+    _tz = field_validator("until")(_utc)
+
+
 class FormWebhookDocument(Record):
     """A destination a workspace's admins registered for one form.
     ``url_sealed`` is the sealed address and ``secret_sealed`` the sealed signing secret (``services/registration/
@@ -63,6 +76,9 @@ class FormWebhookDocument(Record):
     condition: Optional[ActionCondition] = None
     secret_sealed: Optional[str] = None
     secret_set_at: Optional[dt.datetime] = None
+    # secrets that were replaced and still count for a while: the receiver may
+    # not know the new one yet
+    previous_secrets: List[PreviousSecret] = []
     created_by: Optional[str] = None
     updated_by: Optional[str] = None
     # the body's format. ``legacy_list``, ``slack`` and ``discord`` exist for
@@ -131,8 +147,12 @@ class ActionLogDocument(Record):
     attempts: int = 0
     last_error_code: Optional[str] = None
     last_http_status: Optional[int] = None
-    # how long the last attempt took, in milliseconds
+    # how long one request took, in milliseconds: the one whose answer (or error)
+    # this row shows, not the whole attempt when replaced secrets were tried too
     last_duration_ms: Optional[int] = None
+    # webhooks only: the receiver refused the secret in use and took one it
+    # replaced, so it has not been given the new one yet
+    previous_secret_used: bool = False
     first_attempt_at: Optional[dt.datetime] = None
     last_attempt_at: Optional[dt.datetime] = None
     next_attempt_at: Optional[dt.datetime] = None

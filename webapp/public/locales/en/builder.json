@@ -972,7 +972,7 @@
       "DELETE_NAMED": "Delete the webhook for {{host}}",
       "ADD": "Add webhook",
       "CONFIRM_DELETE": "Delete the webhook for {{host}}? Nothing more is sent to it. Its delivery log stays for 30 days.",
-      "CONFIRM_ROTATE": "Create a new secret for {{host}}? The old secret stops working at once, so update your system right after.",
+      "CONFIRM_ROTATE": "Create a new secret for {{host}}? Deliveries are signed with it right away. The old secret keeps working for 24 hours: if your system refuses the new one, we send the delivery again, signed with the old one. Update your system within that time.",
       "SWITCHED_ON": "{{host}} is on.",
       "SWITCHED_OFF": "{{host}} is off.",
       "TEST_QUEUED": "A test event with sample data is on its way to {{host}}. Its result appears under Deliveries.",
@@ -986,7 +986,12 @@
       "SWITCH_NAMED": "Switch the webhook for {{host}} to the signed format",
       "SWITCH_CONFIRM": "Switch to signed format",
       "CONFIRM_SWITCH": "Switch {{host}} to the signed format? From the next submission it receives one signed JSON object (the event, the form, the response and the answers under their names) instead of the plain list it gets now, with an X-Bettercollected-Signature header. Your receiver must read the new format and verify that signature before you switch, or it will mis-read or reject every delivery. This cannot be undone. Use Rotate secret afterwards to see the signing secret.",
-      "SWITCHED": "{{host}} now receives the signed format."
+      "SWITCHED": "{{host}} now receives the signed format.",
+      "OLD_SECRET": "The old secret still works until {{time}}.",
+      "STOP_OLD": "Stop the old secret",
+      "STOP_OLD_NAMED": "Stop the old secret of the webhook for {{host}}",
+      "CONFIRM_STOP_OLD": "Stop the old secret for {{host}} now? Do this once your system uses the new one: a delivery it refuses is then no longer sent again with the old secret.",
+      "STOPPED_OLD": "The old secret for {{host}} no longer works."
     },
     "ERROR": {
       "webhooks_off": "Webhooks are turned off on this server. Ask the person who runs it to turn them on.",
@@ -1056,11 +1061,13 @@
         "answers_unreadable": "The answers of this submission could not be read, so nothing was sent.",
         "disabled": "The webhook was turned off or deleted before this was sent.",
         "destination_changed": "The address of the webhook now points to another host than the one this submission was queued for, so nothing was sent. Respondents were told about the first host only.",
+        "webhook_changed": "The webhook was changed while this was being sent.",
         "internal_error": "Something went wrong on our side.",
         "unknown": "It was not sent.",
         "condition_not_met": "The answers did not match the condition, so nothing was sent.",
         "condition_invalid": "The condition could not be read (a question was removed), so nothing was sent."
-      }
+      },
+      "PREVIOUS_SECRET": "Your system refused the new signing secret and accepted the old one. Set the new secret there before the old one stops."
     },
     "CHANGES": {
       "SHOW": "Show changes",
@@ -1079,7 +1086,11 @@
       "FIELD": {
         "url": "address",
         "fields": "questions",
-        "enabled": "on or off"
+        "enabled": "on or off",
+        "previous_secrets": "old secret stopped",
+        "condition": "condition",
+        "format": "format",
+        "all_questions": "every question"
       }
     }
   },

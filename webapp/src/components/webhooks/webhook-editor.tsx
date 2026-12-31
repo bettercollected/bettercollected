@@ -10,7 +10,7 @@ import { Button } from '@app/shadcn/components/ui/button';
 import { Switch } from '@app/shadcn/components/ui/switch';
 import { ActionCondition, WebhookDetail, WebhookInput, WebhookVariable, WebhookWithSecret, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
 import { variableTypeKey } from '@app/utils/registration';
-import { MAX_FIELDS, defaultKeyOf, errorCodeOf, errorField, errorKey, isValidKey, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
+import { MAX_FIELDS, andForget, defaultKeyOf, errorCodeOf, errorField, errorKey, isValidKey, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
 
 interface Props {
     workspaceId: string;
@@ -116,7 +116,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
         if (!webhook || condition !== start.condition) body.condition = condition;
         if (url.trim() !== start.url) body.url = url.trim();
         if (Object.keys(body).length === 0) return onCancel();
-        const response: any = webhook ? await update({ workspaceId, formId, webhookId: webhook.id, body }) : await create({ workspaceId, formId, body });
+        const response: any = webhook ? await update({ workspaceId, formId, webhookId: webhook.id, body }) : await andForget(create({ workspaceId, formId, body }));
         if (response.error) {
             const code = errorCodeOf(response.error);
             const message = t(errorKey(code));
