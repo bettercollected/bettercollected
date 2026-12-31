@@ -1,6 +1,7 @@
 """The signing secret of a form's webhook: replaced without cutting off its
 receiver (both count for 24 hours: a delivery refused with the new one is sent
-again signed with the old one), and stopped at once when asked."""
+again signed with the old one), stopped at once when asked, and entered by a
+person without ever coming back in an answer or a log line."""
 
 import datetime as dt
 import json
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from common.clock import utcnow
+from httpx import AsyncClient
 from loguru import logger
 
 from backend.app.container import container
@@ -15,6 +17,7 @@ from backend.app.schemas.webhook import LogStatus
 from backend.app.services.webhooks import signing
 from backend.app.services.webhooks.service import MAX_REQUESTS, WebhookUpdateDto
 from tests.app.controllers.data import testUser
+from tests.app.controllers.test_permission_matrix import _cookies
 from tests.app.registration.helpers import publish, submit
 from tests.app.webhooks.helpers import (
     knows,
@@ -26,6 +29,8 @@ from tests.app.webhooks.helpers import (
 )
 
 pytestmark = pytest.mark.asyncio
+
+OWN = "chosen-by-the-receiver-0123456789"
 
 
 @pytest.fixture()
@@ -558,3 +563,125 @@ async def test_an_edit_does_not_bring_a_deleted_webhook_back(world, monkeypatch)
     error = await refused(update(world, fields=[{"source": "age"}]))
     assert error.status_code == 404
     assert await stored(world) is None
+
+
+# --------------------------------------------------------- a secret of your own
+
+
+async def test_a_secret_can_be_entered_and_is_never_returned(world, lines):
+    created = await make_webhook(world.workspace, world.form, ["name"], secret=OWN)
+    assert created.has_secret and not hasattr(created, "secret")
+    assert OWN not in created.model_dump_json()
+    row = await container.form_webhook_repo().get_by_id(created.id)
+    assert OWN not in json.dumps(row.model_dump(mode="json"))
+    await service().delete_webhook(
+        world.workspace.id, world.form.form_id, world.hook.id, testUser
+    )
+    world.tls.handler = knows(OWN)
+    outcome, _row = await deliver(world)
+    assert outcome.status == "delivered" and len(world.tls.requests) == 1
+    assert not any(OWN in line for line in lines)
+
+
+async def test_entering_another_secret_keeps_the_one_before_for_a_day(world):
+    answer = await update(world, secret=OWN)
+    assert OWN not in answer.model_dump_json() and answer.previous_secret_until
+    world.tls.handler = knows(world.hook.secret)
+    outcome, row = await deliver(world)
+    assert outcome.status == "delivered" and row.previous_secret_used
+    assert signed_with(world.tls.requests[0], OWN)
+    last, *_rest = await service().list_audit(
+        world.workspace.id, world.form.form_id, testUser
+    )
+    assert (last.event, last.changed) == ("updated", ["secret"])
+
+
+async def test_an_empty_secret_or_the_same_one_changes_nothing(world):
+    await update(world, secret=OWN)
+    before = await stored(world)
+    for secret in ("", None, OWN):
+        await update(world, secret=secret)
+    assert await stored(world) == before
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "x" * 23,
+        "x" * 257,
+        "has a space in the middle of it",
+        "ends-with-a-line-break-012345\n",
+        "a-letter-outside-ascii-é-01234567",
+    ],
+)
+async def test_a_weak_or_ambiguous_secret_is_refused_without_repeating_it(
+    client: AsyncClient, world, lines, secret
+):
+    base = (
+        f"/api/v1/workspaces/{world.workspace.id}/forms/{world.form.form_id}/webhooks"
+    )
+    for answer in (
+        await client.post(
+            base,
+            json={"url": "https://case.example.org/h", "secret": secret},
+            cookies=_cookies(testUser),
+        ),
+        await client.patch(
+            f"{base}/{world.hook.id}",
+            json={"secret": secret},
+            cookies=_cookies(testUser),
+        ),
+    ):
+        assert answer.status_code == 422, answer.text
+        assert "invalid_secret" in answer.text and secret.strip() not in answer.text
+    assert not any(secret.strip() in line for line in lines)
+    assert (await stored(world)).previous_secrets == []
+
+
+async def test_a_request_that_does_not_fit_is_refused_without_repeating_the_secret(
+    client: AsyncClient, world, lines
+):
+    """The framework's own error about a missing field holds the whole body."""
+    base = (
+        f"/api/v1/workspaces/{world.workspace.id}/forms/{world.form.form_id}/webhooks"
+    )
+    for body in (
+        {"secret": OWN},
+        {"url": "", "secret": OWN},
+        {"url": "https://case.example.org/h", "secret": [OWN]},
+    ):
+        answer = await client.post(base, json=body, cookies=_cookies(testUser))
+        assert answer.status_code == 422, answer.text
+        assert OWN not in answer.text
+    assert not any(OWN in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    "secret", ["x" * 24, "x" * 256, "!\"#$%&'()*+,-./:;<=>?@[]^_`{|}~"]
+)
+async def test_every_other_visible_character_is_fine(world, secret):
+    await update(world, secret=secret)
+    world.tls.handler = knows(secret)
+    outcome, _row = await deliver(world)
+    assert outcome.status == "delivered" and len(world.tls.requests) == 1
+
+
+async def test_only_a_generated_secret_is_in_an_answer(client: AsyncClient, world):
+    base = (
+        f"/api/v1/workspaces/{world.workspace.id}/forms/{world.form.form_id}/webhooks"
+    )
+    address = {"url": "https://case.example.org/h", "fields": [{"source": "name"}]}
+
+    async def secret_in(method, path, body=None):
+        answer = await client.request(
+            method, path, json=body, cookies=_cookies(testUser)
+        )
+        assert answer.status_code in (200, 201), answer.text
+        return answer.json().get("secret", "no such key")
+
+    assert (await secret_in("POST", base, address)).startswith("whsec_")
+    assert await secret_in("POST", base, {**address, "secret": OWN}) == "no such key"
+    one = f"{base}/{world.hook.id}"
+    assert await secret_in("PATCH", one, {"secret": OWN}) == "no such key"
+    assert (await secret_in("POST", f"{one}/rotate-secret")).startswith("whsec_")
+    assert await secret_in("POST", f"{one}/stop-old-secrets") == "no such key"

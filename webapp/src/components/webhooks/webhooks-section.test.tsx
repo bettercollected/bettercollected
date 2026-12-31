@@ -456,6 +456,29 @@ describe('the list', () => {
         expect(await save()).toEqual({ fields: [{ source: 'name', key: 'full_name' }] });
     });
 
+    it('says so when a colleague deletes the webhook whose form is open', () => {
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        hooksState.data = hooksState.data!.slice(1);
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('This webhook no longer exists.');
+    });
+
+    it('says nothing of a failure to read it once more, unless that matters', () => {
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        const read = (error: any) => {
+            detailState.error = error;
+            rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        };
+        read({ status: 'FETCH_ERROR' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Address to send to')).toHaveValue('https://hooks.example.org/in?key=tok-1');
+        read({ status: 409, data: { code: 'url_unreadable' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('The address of this webhook could not be read.');
+    });
+
     it('saves a condition with the webhook, and removes it with null', async () => {
         detailState.data = { ...hook({ condition: { operator: 'AND', conditions: [{ fieldId: 'age', fieldType: 'number', comparison: 'GREATER_THAN', value: 18 } as any] } }), url: 'https://hooks.example.org/in' };
         hooksState.data = [hook({ condition: detailState.data.condition })];
@@ -620,6 +643,103 @@ describe('webhooks that came from built-in actions', () => {
         expect(await axeViolations(document.body)).toEqual([]);
         await i18n.changeLanguage('nl');
         expect(await axeViolations(document.body)).toEqual([]);
+    });
+});
+
+const OWN = 'my-own-signing-secret-0001';
+
+describe('a signing secret of your own', () => {
+    const startAdding = (secret: string) => {
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        fireEvent.change(screen.getByLabelText('Signing secret (optional)'), { target: { value: secret } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+    };
+
+    it('goes in the request once, is never shown, and leaves the form and the query cache', async () => {
+        createMock.mockReturnValue(ok(hook()));
+        const { container } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByTestId('webhook-add'));
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveAttribute('type', 'password');
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveAttribute('autocomplete', 'new-password');
+        // copied with a space around it
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
+        fireEvent.change(screen.getByLabelText('Signing secret (optional)'), { target: { value: ` ${OWN} ` } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
+        await waitFor(() => expect(createMock).toHaveBeenCalled());
+        expect(createMock.mock.calls[0][0].body.secret).toBe(OWN);
+        expect(await screen.findByText('The webhook for hooks.example.org was saved.')).toBeInTheDocument();
+        expect(screen.queryByTestId('webhook-secret-once')).not.toBeInTheDocument();
+        expect(resetMock).toHaveBeenCalled();
+        expect(container.innerHTML).not.toContain(OWN);
+    });
+
+    it.each(['too-short', 'has a space in the middle of it', 'met-een-accént-erin-12345', 'x'.repeat(257)])('is refused here already when the server would: %s', (secret) => {
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        startAdding(secret);
+        expect(screen.getByText('Use 24 to 256 letters, digits and symbols, without spaces or accents.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveFocus();
+        // nothing was cut off on the way in
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveValue(secret);
+        expect(createMock).not.toHaveBeenCalled();
+    });
+
+    it('shows a refusal of the server next to the field', async () => {
+        createMock.mockReturnValue(fail(422, 'invalid_secret'));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        startAdding(OWN);
+        expect(await screen.findByText(/Use 24 to 256 letters/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Signing secret (optional)')).toHaveAttribute('aria-invalid', 'true');
+    });
+
+    it('replaces the one in use on request; until then only its date is shown and nothing is sent', async () => {
+        hooksState.data = [hook()];
+        detailState.data = { ...hook({ secretSetAt: '2026-12-01T09:00:00Z' }), url: 'https://hooks.example.org/in' };
+        updateMock.mockReturnValue(ok(hook()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        const edit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        edit();
+        expect(screen.getByTestId('webhook-secret-stored')).toHaveTextContent(/Set on .+2026\. It is never shown\./);
+        expect(screen.queryByLabelText('Signing secret (optional)')).not.toBeInTheDocument();
+        save();
+        expect(updateMock).not.toHaveBeenCalled();
+        edit();
+        fireEvent.click(screen.getByRole('button', { name: 'Enter another secret' }));
+        const field = screen.getByLabelText('Signing secret (optional)');
+        expect(field).toHaveFocus();
+        expect(field).toHaveAccessibleDescription(/The present secret keeps working for 24 hours/);
+        fireEvent.change(field, { target: { value: OWN } });
+        save();
+        await waitFor(() => expect(updateMock).toHaveBeenCalled());
+        expect(updateMock.mock.calls[0][0].body).toEqual({ secret: OWN });
+    });
+
+    it('says that the present one does not count at another host', () => {
+        hooksState.data = [hook()];
+        detailState.data = { ...hook({ secretSetAt: '2026-12-01T09:00:00Z' }), url: 'https://hooks.example.org/in' };
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Enter another secret' }));
+        const field = screen.getByLabelText('Signing secret (optional)');
+        const goTo = (url: string) => fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: url } });
+        goTo('https://new.example.net/in');
+        expect(field).toHaveAccessibleDescription(/Only this secret counts at the new address, so give it to the system there before you save/);
+        expect(field).not.toHaveAccessibleDescription(/24 hours/);
+        goTo('https://hooks.example.org/v2');
+        expect(field).toHaveAccessibleDescription(/The present secret keeps working for 24 hours/);
+        // half an address
+        goTo('https://');
+        expect(field).toHaveAccessibleDescription(/The present secret keeps working for 24 hours/);
+    });
+
+    it('is not asked for a Slack message, which is not signed', () => {
+        hooksState.data = [hook({ format: 'slack', fields: [], hasSecret: false })];
+        detailState.data = { ...hooksState.data[0], url: 'https://hooks.slack.com/services/T/B/x' };
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        expect(screen.queryByLabelText('Signing secret (optional)')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('webhook-secret-stored')).not.toBeInTheDocument();
     });
 });
 

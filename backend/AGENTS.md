@@ -1125,7 +1125,8 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
   `tests/app/jobs/test_executor_role.py`): any new queue is invisible to it by default, keep it that way.
 - Open the address or the secret of a stored webhook through `WebhookTargets` only (`targets.py`).
 - A secret is replaced through `signing.replace` only: the one before then counts for 24 hours, for the host it was
-  used with, and `_send` tries it after a refusal (never after a timeout or a 5xx).
+  used with, and `_send` tries it after a refusal (never after a timeout or a 5xx). An entered secret is checked by the
+  service (`signing.entered`), never by the request model; only an answer that **generated** a secret returns one.
 - Write a stored webhook with the repository's `change(apply)`: it holds the row's lock, so an edit cannot undo a rotation or
   bring a deleted row back. The one exception is `migrate_builtins apply`, which writes the rows it derives from the old
   actions as a whole.

@@ -929,7 +929,13 @@
       "COPIED": "Gekopieerd naar het klembord.",
       "COPY_FAILED": "Kopiëren was hier niet mogelijk. Het geheim is geselecteerd: druk op Ctrl+C of Cmd+C.",
       "VERIFY": "Elke levering heeft een header X-Bettercollected-Signature: een HMAC-SHA256 van het tijdstip, een punt en de exacte inhoud, gemaakt met dit geheim. Controleer die en weiger oude tijdstippen.",
-      "DONE": "Ik heb het geheim bewaard"
+      "DONE": "Ik heb het geheim bewaard",
+      "OWN": "Ondertekeningsgeheim (optioneel)",
+      "OWN_HINT_NEW": "Laat dit leeg, dan maken wij er een, dat u na het opslaan één keer ziet. Voor een eigen geheim vult u 24 tot 256 letters, cijfers en tekens in, zonder spaties.",
+      "OWN_HINT_REPLACE": "24 tot 256 letters, cijfers en tekens, zonder spaties. Het huidige geheim werkt na het opslaan nog 24 uur. Laat dit leeg om het te blijven gebruiken.",
+      "OWN_HINT_ELSEWHERE": "24 tot 256 letters, cijfers en tekens, zonder spaties. Op het nieuwe adres telt alleen dit geheim: geef het dus aan het systeem daar voordat u opslaat. Laat dit leeg om het huidige te blijven gebruiken.",
+      "SET_ON": "Ingesteld op {{date}}. Het wordt nooit getoond.",
+      "REPLACE": "Ander geheim invullen"
     },
     "EDITOR": {
       "TITLE_ADD": "Een webhook toevoegen",
@@ -1014,7 +1020,8 @@
       "host_not_allowed": "Een Slack- of Discord-webhook gaat alleen naar het eigen webhook-adres van die dienst.",
       "format_locked": "Alleen een webhook in het oude formaat kan worden overgeschakeld naar het ondertekende formaat.",
       "format_has_no_fields": "Deze webhook verstuurt alle vragen. Er valt niets te kiezen.",
-      "format_not_signed": "Een Slack- of Discord-webhook heeft geen ondertekeningsgeheim."
+      "format_not_signed": "Een Slack- of Discord-webhook heeft geen ondertekeningsgeheim.",
+      "invalid_secret": "Gebruik 24 tot 256 letters, cijfers en tekens, zonder spaties of accenten."
     },
     "DELIVERIES": {
       "TITLE": "Leveringen",
@@ -1087,6 +1094,7 @@
         "url": "adres",
         "fields": "vragen",
         "enabled": "aan of uit",
+        "secret": "geheim",
         "previous_secrets": "oud geheim gestopt",
         "condition": "voorwaarde",
         "format": "formaat",

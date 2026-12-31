@@ -6,11 +6,12 @@ import { useTranslation } from 'react-i18next';
 
 import ActionConditionEditor, { conditionIncomplete } from '@app/components/email-actions/action-condition-editor';
 import { Field, inputClass } from '@app/components/registration/field';
+import OwnSecretField from '@app/components/webhooks/own-secret-field';
 import { Button } from '@app/shadcn/components/ui/button';
 import { Switch } from '@app/shadcn/components/ui/switch';
-import { ActionCondition, WebhookDetail, WebhookInput, WebhookVariable, WebhookWithSecret, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
+import { ActionCondition, SavedWebhook, WebhookDetail, WebhookInput, WebhookVariable, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
 import { variableTypeKey } from '@app/utils/registration';
-import { MAX_FIELDS, andForget, defaultKeyOf, errorCodeOf, errorField, errorKey, isValidKey, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
+import { MAX_FIELDS, andForget, defaultKeyOf, errorCodeOf, errorField, errorKey, hostOf, isSigned, isValidKey, isValidSecret, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
 
 interface Props {
     workspaceId: string;
@@ -18,8 +19,10 @@ interface Props {
     variables: WebhookVariable[];
     /** The webhook being edited; none creates one. */
     webhook?: WebhookDetail;
-    onCreated: (created: WebhookWithSecret) => void;
-    onSaved: () => void;
+    /** With a `secret` when the server generated one. */
+    onSaved: (saved: SavedWebhook) => void;
+    /** Whether a request is under way: its answer is shown in this form, so it must stay until then. */
+    onSaving: (saving: boolean) => void;
     onCancel: () => void;
 }
 
@@ -27,7 +30,7 @@ interface Props {
  * Adds or edits one webhook: the address (checked as it is typed, the server
  * has the last word), the questions that are sent and the name each gets.
  */
-export default function WebhookEditor({ workspaceId, formId, variables, webhook, onCreated, onSaved, onCancel }: Props) {
+export default function WebhookEditor({ workspaceId, formId, variables, webhook, onSaved, onSaving, onCancel }: Props) {
     const { t } = useTranslation('builder');
     // the question types are named once, for the case-system screens too
     const typeLabel = (type: string) => {
@@ -38,7 +41,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
     const [update, { isLoading: updating }] = useUpdateWebhookMutation();
     // what the form started from. The page reads again whenever its window gets the focus: what a colleague changed
     // meanwhile is not a change made here, and saving must not undo it
-    const [start] = useState(() => ({
+    const [start, setStart] = useState(() => ({
         url: webhook?.url ?? '',
         on: webhook?.enabled ?? true,
         // source -> the name it gets in the body
@@ -46,13 +49,20 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
         condition: webhook?.condition ?? null
     }));
     const [url, setUrl] = useState(start.url);
+    // it was opened after a failed read, and a later one brought the address
+    if (webhook?.url && !start.url) {
+        setStart({ ...start, url: webhook.url });
+        if (!url) setUrl(webhook.url);
+    }
     const [urlTouched, setUrlTouched] = useState(false);
+    const [secret, setSecret] = useState('');
     const [on, setOn] = useState(start.on);
     const [chosen, setChosen] = useState(start.chosen);
     const [condition, setCondition] = useState<ActionCondition | null>(start.condition);
-    const [serverErrors, setServerErrors] = useState<{ url?: string; fields?: string; condition?: string; general?: string }>({});
+    const [serverErrors, setServerErrors] = useState<{ url?: string; secret?: string; fields?: string; condition?: string; general?: string }>({});
     const [keyErrors, setKeyErrors] = useState<Record<string, string>>({});
     const urlField = useRef<HTMLInputElement>(null);
+    const secretField = useRef<HTMLInputElement>(null);
     const heading = useRef<HTMLHeadingElement>(null);
 
     useEffect(() => {
@@ -100,6 +110,12 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
             urlField.current?.focus();
             return;
         }
+        const own = secret.trim();
+        if (own && !isValidSecret(own)) {
+            setServerErrors({ secret: t('WEBHOOKS.ERROR.invalid_secret') });
+            secretField.current?.focus();
+            return;
+        }
         if (Object.keys(badKeys).length > 0) return;
         if (conditionIncomplete(condition)) return;
         if (count > MAX_FIELDS) {
@@ -115,8 +131,11 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
         if (!webhook || on !== start.on) body.enabled = on;
         if (!webhook || condition !== start.condition) body.condition = condition;
         if (url.trim() !== start.url) body.url = url.trim();
+        if (own) body.secret = own;
         if (Object.keys(body).length === 0) return onCancel();
-        const response: any = webhook ? await update({ workspaceId, formId, webhookId: webhook.id, body }) : await andForget(create({ workspaceId, formId, body }));
+        onSaving(true);
+        const response: any = await andForget(webhook ? update({ workspaceId, formId, webhookId: webhook.id, body }) : create({ workspaceId, formId, body }));
+        onSaving(false);
         if (response.error) {
             const code = errorCodeOf(response.error);
             const message = t(errorKey(code));
@@ -124,13 +143,15 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
             if (field === 'url') {
                 setServerErrors({ url: message });
                 urlField.current?.focus();
+            } else if (field === 'secret') {
+                setServerErrors({ secret: message });
+                secretField.current?.focus();
             } else if (field === 'fields') setServerErrors({ fields: message });
             else if (field === 'condition') setServerErrors({ condition: message });
             else setServerErrors({ general: message });
             return;
         }
-        if (webhook) onSaved();
-        else onCreated(response.data as WebhookWithSecret);
+        onSaved(response.data as SavedWebhook);
     };
 
     return (
@@ -160,6 +181,21 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
                     />
                 )}
             </Field>
+            {isSigned(webhook?.format) && (
+                <OwnSecretField
+                    id="webhook-secret"
+                    value={secret}
+                    onChange={(value) => {
+                        setServerErrors((current) => ({ ...current, secret: undefined }));
+                        setSecret(value);
+                    }}
+                    error={serverErrors.secret}
+                    stored={!!webhook?.hasSecret}
+                    setAt={webhook?.secretSetAt}
+                    elsewhere={!problem && url.trim() !== start.url && hostOf(url) !== webhook?.host}
+                    inputRef={secretField}
+                />
+            )}
 
             {everyByFormat && (
                 <p className="max-w-[62ch] rounded-md border border-app-edge bg-app-wash px-3 py-2 text-sm leading-relaxed text-black-800" data-testid="webhook-sends-every-question">

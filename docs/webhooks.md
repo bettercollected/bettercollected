@@ -20,7 +20,7 @@ One webhook belongs to one form (at most 5 per form). It has:
 |---|---|
 | Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook and its purpose). Only the host is kept in clear. The list shows the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
 | Questions | Which questions are sent and the name each gets in the body (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, unique). Hidden fields can be sent too. File questions cannot (webhooks never carry files); calculated values can; a repeating group is one list. A multiple choice answer is a list of the chosen options' texts. The newer question types are sent too, in the shape the public API answers them in (see [Values](#values)). |
-| Secret | Generated (`whsec_` + 256 random bits), shown **once**, when the webhook is created or its secret rotated, and stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
+| Secret | Signs every delivery. Generated (`whsec_` + 256 random bits) and shown **once**, by the answer that generated it; or entered by a person (24 to 256 letters, digits and symbols, no spaces or accents) and never shown. Stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
 | Condition | Optional: it runs only when a condition on the answers holds, built in the form's logic conditions and evaluated by the server when the submission is queued (see [email actions](email-actions.md#conditions)). One that does not hold writes a `cancelled` log row (`condition_not_met`) and queues nothing. |
 | On or off | A switched-off webhook sends nothing; a test event may still be sent to it. |
 
@@ -30,7 +30,8 @@ answers).
 
 ## Replacing a secret
 
-A receiver that still has the old secret is not cut off. After a webhook's secret is rotated, the one before keeps working for **24 hours**:
+A receiver that still has the old secret is not cut off. After a webhook's secret is rotated or another one is entered, the one before keeps working for
+**24 hours**:
 
 - Every delivery is signed with the **new** secret. When the receiver refuses it (a 4xx other than 408 and 429), the same delivery (same id, same body) is sent
   again at once, signed with the old one.
@@ -240,8 +241,8 @@ address, by **host name** only, and that deleting a response here does not delet
 | `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, questions, `format`, `allQuestions`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
 | `GET .../webhooks/{id}/detail` | one webhook with its address opened (to edit it); `workspace.manage` |
 | `GET .../webhooks/variables` | the form's questions that can be mapped |
-| `POST .../webhooks` | `{url, fields:[{source,key}], condition, enabled}` -> 201 with `secret` (once) |
-| `PATCH .../webhooks/{id}` | `{url?, fields?, condition?, enabled?, format?}` (`condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`) |
+| `POST .../webhooks` | `{url, secret?, fields:[{source,key}], condition, enabled}` -> 201, with `secret` (once) when none was given |
+| `PATCH .../webhooks/{id}` | `{url?, secret?, fields?, condition?, enabled?, format?}` (a null in any field but `condition` counts as not given; `condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`) |
 | `DELETE .../webhooks/{id}` | 204 |
 | `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours |
 | `POST .../webhooks/{id}/stop-old-secrets` | ends that at once |

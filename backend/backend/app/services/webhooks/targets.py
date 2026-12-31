@@ -69,6 +69,13 @@ class WebhookTargets:
         except SecretUnreadable:
             return False
 
+    def has_secret(self, target: Target, secret: str) -> bool:
+        """Whether that is the secret in use (not when it cannot be read)."""
+        try:
+            return self.secret(target) == secret
+        except SecretUnreadable:
+            return False
+
     def previous_secrets(self, target: Target) -> List[str]:
         """The replaced secrets that still count, in the order to try them. One
         that cannot be read is skipped: the next may be the receiver's."""

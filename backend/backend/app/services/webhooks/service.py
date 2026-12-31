@@ -118,7 +118,7 @@ class WebhookDto(_CamelModel):
     # ``envelope`` webhook that sends every question the form has
     format: str = "envelope"
     all_questions: bool = False
-    # the secret itself is returned once, by create and rotate, never here
+    # the secret itself is returned once, by the answer that generated it
     has_secret: bool
     secret_set_at: Optional[dt.datetime] = None
     # until when a secret it had before still counts
@@ -135,13 +135,17 @@ class WebhookDetailDto(WebhookDto):
 
 
 class WebhookCreatedDto(WebhookDto):
-    """Create and rotate: the only response that carries the secret."""
+    """The answer to a create or a rotation that generated a secret: the only
+    responses that carry one."""
 
     secret: str = Field(..., repr=False)
 
 
 class WebhookCreateDto(_CamelModel):
     url: str = Field(..., min_length=1, max_length=2048)
+    # to choose the signing secret (empty: one is generated). Checked by the
+    # service, as an error of this model would name the value; never returned
+    secret: Optional[str] = Field(None, repr=False)
     fields: List[FieldDto] = Field(default_factory=list)
     enabled: bool = True
     condition: Optional[ActionCondition] = None
@@ -149,6 +153,8 @@ class WebhookCreateDto(_CamelModel):
 
 class WebhookUpdateDto(_CamelModel):
     url: Optional[str] = Field(None, min_length=1, max_length=2048)
+    # to replace the signing secret (empty: the present one stays), as above
+    secret: Optional[str] = Field(None, repr=False)
     fields: Optional[List[FieldDto]] = None
     enabled: Optional[bool] = None
     # an explicit null removes the condition (``model_fields_set`` tells)
@@ -205,6 +211,14 @@ class AuditDto(_CamelModel):
 
 class StatusDto(_CamelModel):
     enabled: bool
+
+
+def _not_signed() -> Exception:
+    return _refused(
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "format_not_signed",
+        "A Slack or Discord webhook has no signing secret.",
+    )
 
 
 def _webhook_dto(document: FormWebhookDocument, now: dt.datetime) -> WebhookDto:
@@ -481,9 +495,11 @@ class WebhookService:
         form_id: str,
         request: WebhookCreateDto,
         user: User,
-    ) -> WebhookCreatedDto:
+    ) -> WebhookDto:
+        """The secret is in the answer only when it was generated here."""
         await self._manage(user, workspace_id, form_id)
         refuse_when_off()
+        entered = signing.entered(request.secret)
         if (
             await self._webhooks.count_for_form(workspace_id, form_id)
             >= MAX_WEBHOOKS_PER_FORM
@@ -510,13 +526,14 @@ class WebhookService:
         )
         document.ensure_id()
         document.url_sealed = seal_url(self._crypto, workspace_id, document.id, url)
-        secret, now = signing.new_secret(), self._clock()
+        secret, now = entered or signing.new_secret(), self._clock()
         signing.replace(document, self._crypto, secret, now)
         document = await self._webhooks.save(document)
         await self._record(document, "created", user)
-        return WebhookCreatedDto(
-            **_webhook_dto(document, now).model_dump(), secret=secret
-        )
+        shown = _webhook_dto(document, now)
+        if entered:
+            return shown
+        return WebhookCreatedDto(**shown.model_dump(), secret=secret)
 
     async def _webhook_of(self, workspace_id, form_id, webhook_id) -> FormWebhookDocument:
         document = await self._webhooks.get(workspace_id, form_id, webhook_id)
@@ -546,6 +563,7 @@ class WebhookService:
     ) -> WebhookDto:
         await self._manage(user, workspace_id, form_id)
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
+        secret = signing.entered(request.secret)
         enabling = request.enabled is True
         if enabling:
             refuse_when_off()
@@ -580,6 +598,13 @@ class WebhookService:
             await checked_url(
                 self._limiter, self._open_url(document), workspace_id, format_
             )
+        if secret is not None:
+            if format_ not in formats.SIGNED:
+                raise _not_signed()
+            if self._targets.has_secret(self._targets.of(document), secret):
+                secret = None
+            else:
+                changed.append("secret")
         if request.fields is not None:
             if format_ != formats.ENVELOPE:
                 raise _refused(
@@ -612,6 +637,8 @@ class WebhookService:
             return _webhook_dto(document, now)
 
         def apply(stored: FormWebhookDocument) -> None:
+            if secret is not None:
+                signing.replace(stored, self._crypto, secret, now)
             if address is not None:
                 url, stored.host = address
                 stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
@@ -638,11 +665,7 @@ class WebhookService:
 
         def apply(stored: FormWebhookDocument) -> None:
             if stored.format not in formats.SIGNED:
-                raise _refused(
-                    HTTPStatus.UNPROCESSABLE_ENTITY,
-                    "format_not_signed",
-                    "A Slack or Discord webhook has no signing secret.",
-                )
+                raise _not_signed()
             signing.replace(stored, self._crypto, secret, now)
             stored.updated_by = str(user.id)
 

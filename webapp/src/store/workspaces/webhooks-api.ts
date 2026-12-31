@@ -13,8 +13,9 @@ export interface ActionCondition {
 
 // Sending a form's submissions to an https address of the workspace's own
 // (docs/webhooks.md). Every call is `/workspaces/{id}/forms/{form}/webhooks...`.
-// The signing secret comes back once, from create and rotate; no other
-// response carries one, only `hasSecret`.
+// A generated signing secret comes back once, from the call that generated it;
+// no other response carries one, only `hasSecret`. One a person entered is never
+// sent back.
 
 export interface WebhookField {
     source: string;
@@ -54,13 +55,18 @@ export interface WebhookDetail extends Webhook {
     url: string;
 }
 
-/** The answer of create and rotate: the only place the secret is. */
+/** An answer that generated a secret: the only place it is. */
 export interface WebhookWithSecret extends Webhook {
     secret: string;
 }
 
+/** The answer to a create or a change: with a secret only when the server generated one. */
+export type SavedWebhook = Webhook & { secret?: string };
+
 export interface WebhookInput {
     url?: string;
+    /** The signing secret to use. Left out: one is generated, or the present one stays. */
+    secret?: string;
     fields?: Array<{ source: string; key?: string | null }>;
     enabled?: boolean;
     /** null removes the condition; leaving it out keeps it */
@@ -148,11 +154,11 @@ export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOO
         getWebhookVariables: builder.query<WebhookVariable[], FormKey>({
             query: ({ workspaceId, formId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/variables`, method: 'GET' })
         }),
-        createWebhook: builder.mutation<WebhookWithSecret, FormKey & { body: WebhookInput }>({
+        createWebhook: builder.mutation<SavedWebhook, FormKey & { body: WebhookInput }>({
             query: ({ workspaceId, formId, body }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks`, method: 'POST', body }),
             invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
         }),
-        updateWebhook: builder.mutation<Webhook, FormKey & { webhookId: string; body: WebhookInput }>({
+        updateWebhook: builder.mutation<SavedWebhook, FormKey & { webhookId: string; body: WebhookInput }>({
             query: ({ workspaceId, formId, webhookId, body }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}`, method: 'PATCH', body }),
             invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
         }),

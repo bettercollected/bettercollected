@@ -929,7 +929,13 @@
       "COPIED": "Copied to the clipboard.",
       "COPY_FAILED": "Copying was not possible here. The secret is selected: press Ctrl+C or Cmd+C.",
       "VERIFY": "Every delivery carries an X-Bettercollected-Signature header: an HMAC-SHA256 of the timestamp, a dot and the exact body, made with this secret. Check it, and refuse old timestamps.",
-      "DONE": "I have saved the secret"
+      "DONE": "I have saved the secret",
+      "OWN": "Signing secret (optional)",
+      "OWN_HINT_NEW": "Leave this empty and we create one, shown once after saving. To use a secret of your own, enter 24 to 256 letters, digits and symbols, without spaces.",
+      "OWN_HINT_REPLACE": "24 to 256 letters, digits and symbols, without spaces. The present secret keeps working for 24 hours after you save. Leave this empty to keep using it.",
+      "OWN_HINT_ELSEWHERE": "24 to 256 letters, digits and symbols, without spaces. Only this secret counts at the new address, so give it to the system there before you save. Leave this empty to keep using the present one.",
+      "SET_ON": "Set on {{date}}. It is never shown.",
+      "REPLACE": "Enter another secret"
     },
     "EDITOR": {
       "TITLE_ADD": "Add a webhook",
@@ -1014,7 +1020,8 @@
       "host_not_allowed": "A Slack or Discord webhook only goes to that service’s own webhook address.",
       "format_locked": "Only a legacy format webhook can be switched to the signed format.",
       "format_has_no_fields": "This webhook sends every question. There is nothing to choose.",
-      "format_not_signed": "A Slack or Discord webhook has no signing secret."
+      "format_not_signed": "A Slack or Discord webhook has no signing secret.",
+      "invalid_secret": "Use 24 to 256 letters, digits and symbols, without spaces or accents."
     },
     "DELIVERIES": {
       "TITLE": "Deliveries",
@@ -1087,6 +1094,7 @@
         "url": "address",
         "fields": "questions",
         "enabled": "on or off",
+        "secret": "secret",
         "previous_secrets": "old secret stopped",
         "condition": "condition",
         "format": "format",
