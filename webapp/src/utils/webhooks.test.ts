@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import enBuilder from '../../public/locales/en/builder.json';
 import nlBuilder from '../../public/locales/nl/builder.json';
-import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, errorCodeOf, errorField, errorKey, formatDuration, isValidKey, urlProblem } from './webhooks';
+import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, errorCodeOf, errorField, errorKey, formatDuration, hostOf, isSigned, isValidKey, isValidSecret, urlProblem } from './webhooks';
 
 describe('urlProblem', () => {
     it.each([
@@ -56,7 +56,29 @@ describe('names, codes and keys', () => {
     it('puts a refusal next to the field it belongs to', () => {
         for (const code of ['invalid_url', 'not_https', 'not_allowed', 'unreachable']) expect(errorField(code)).toBe('url');
         for (const code of ['invalid_key', 'file_not_sent', 'unknown_variable']) expect(errorField(code)).toBe('fields');
+        expect(errorField('invalid_secret')).toBe('secret');
         expect(errorField('webhooks_off')).toBeNull();
+    });
+
+    it('takes the secrets the server takes (24 to 256 printable characters, no spaces)', () => {
+        // the shape of one the server generates, built here so no literal looks like a live provider secret
+        const generated = 'whsec_' + 'k3Y9qL2vZ8wR5mN7tP4xB6cD1f';
+        const long = Array.from({ length: 256 }, (_, i) => String.fromCharCode(0x21 + ((i * 37 + (i >> 3)) % 94))).join('');
+        for (const good of ['k3Y9-qL2_vZ8+wR5!mN7@tP4', long, '!"#$%&~[]{}|0123456789-_', generated]) expect(isValidSecret(good), good).toBe(true);
+        // too few different characters, or a short piece repeated
+        for (const weak of ['a'.repeat(24), 'x'.repeat(256), 'passwordpasswordpassword', 'passwordpasswordpasswordpass', 'abcdefghabcdefghabcdefgh']) expect(isValidSecret(weak), weak).toBe(false);
+        for (const bad of ['', 'a'.repeat(23), 'a'.repeat(257), 'a'.repeat(23) + ' ', 'a'.repeat(23) + 'é', 'a'.repeat(23) + '\n', 'a'.repeat(24) + '\n']) expect(isValidSecret(bad), JSON.stringify(bad)).toBe(false);
+    });
+
+    it('names the host of an address as the server does', () => {
+        expect(hostOf(' https://Hooks.Example.org:443/in?key=1 ')).toBe('hooks.example.org');
+        expect(hostOf('https://bücher.example/hook')).toBe('xn--bcher-kva.example');
+        expect(hostOf('https://hooks.example.org./in')).toBe('hooks.example.org');
+    });
+
+    it('knows which formats are signed', () => {
+        for (const format of [undefined, 'envelope', 'legacy_list']) expect(isSigned(format)).toBe(true);
+        for (const format of ['slack', 'discord']) expect(isSigned(format)).toBe(false);
     });
 
     it('takes the answer of a request out of the query cache once it is there, refused or not', async () => {

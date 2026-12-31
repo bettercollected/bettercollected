@@ -5,6 +5,8 @@
 export const URL_MAX = 2048;
 export const MAX_FIELDS = 100;
 export const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** A signing secret a person enters: printable ASCII without spaces. */
+export const SECRET_PATTERN = /^[\x21-\x7e]{24,256}$/;
 
 export const ERROR_CODES = [
     'webhooks_off',
@@ -26,7 +28,8 @@ export const ERROR_CODES = [
     'host_not_allowed',
     'format_locked',
     'format_has_no_fields',
-    'format_not_signed'
+    'format_not_signed',
+    'invalid_secret'
 ] as const;
 
 export const DELIVERY_ERROR_CODES = [
@@ -70,10 +73,20 @@ export function errorCodeOf(error: any): string {
 
 export const errorKey = (code: unknown) => `WEBHOOKS.ERROR.${isKnown(ERROR_CODES, code) ? code : 'unknown'}`;
 
+/**
+ * What the form of a webhook says about reading it, or null. It is read again whenever the window gets
+ * the focus: once it was read, a failure of that matters only when it is gone, or its address cannot be read any more.
+ */
+export function readErrorCode({ data, error }: { data?: unknown; error?: unknown }): string | null {
+    if (!error) return null;
+    const code = errorCodeOf(error);
+    return !data || code === 'not_found' || code === 'url_unreadable' ? code : null;
+}
+
 export const deliveryErrorKey = (code?: string | null) => `WEBHOOKS.DELIVERIES.ERROR.${isKnown(DELIVERY_ERROR_CODES, code) ? code : 'unknown'}`;
 
 /** Which field of the form a refusal belongs to (so it sits next to it), or null for the form as a whole. */
-export function errorField(code: string): 'url' | 'fields' | 'condition' | null {
+export function errorField(code: string): 'url' | 'fields' | 'condition' | 'secret' | null {
     switch (code) {
         case 'invalid_url':
         case 'not_https':
@@ -89,6 +102,8 @@ export function errorField(code: string): 'url' | 'fields' | 'condition' | null 
             return 'fields';
         case 'invalid_condition':
             return 'condition';
+        case 'invalid_secret':
+            return 'secret';
         default:
             return null;
     }
@@ -116,8 +131,27 @@ export function urlProblem(value: string): 'empty' | 'not_https' | 'invalid_url'
     return null;
 }
 
+/** The host name of an address that `urlProblem` accepts, as the server shows it: without a dot at the end. */
+export const hostOf = (value: string) => new URL(value.trim()).hostname.replace(/\.+$/, '');
+
+/** At least this many different characters in an entered secret. */
+export const SECRET_MIN_DISTINCT = 8;
+
+/** Too few different characters, or a piece at most half as long said over and over ("passwordpassw..."): guessed offline from one signed delivery. */
+const isWeakSecret = (value: string) => {
+    if (new Set(value).size < SECRET_MIN_DISTINCT) return true;
+    for (let period = 1; period <= value.length / 2; period++) if (value.slice(period) === value.slice(0, -period)) return true;
+    return false;
+};
+
+/** Whether a secret someone entered can be used (the server decides; this is `signing.entered`'s rule). */
+export const isValidSecret = (value: string) => SECRET_PATTERN.test(value) && !isWeakSecret(value);
+
 /** Whether a webhook sends every question, so there is nothing to pick: a built-in action that moved here (`legacy_list`, `slack`, `discord`). */
 export const sendsEveryQuestionByFormat = (format?: string | null) => !!format && format !== 'envelope';
+
+/** Whether deliveries of this format are signed: a message to Slack or Discord is not. */
+export const isSigned = (format?: string | null) => format !== 'slack' && format !== 'discord';
 
 export const defaultKeyOf = (source: string) => source.replace(/[^A-Za-z0-9_]/g, '_');
 export const isValidKey = (key: string) => KEY_PATTERN.test(key);

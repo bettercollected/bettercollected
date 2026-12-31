@@ -17,8 +17,8 @@ import { selectForm } from '@app/store/forms/slice';
 import { useAppSelector } from '@app/store/hooks';
 import { selectWorkspace } from '@app/store/workspaces/slice';
 import {
+    SavedWebhook,
     Webhook,
-    WebhookVariable,
     WebhookWithSecret,
     useDeleteWebhookMutation,
     useGetWebhookDetailQuery,
@@ -29,7 +29,7 @@ import {
     useStopOldWebhookSecretsMutation,
     useUpdateWebhookMutation
 } from '@app/store/workspaces/webhooks-api';
-import { andForget, errorCodeOf, errorKey, formatDateTime, sendsEveryQuestionByFormat } from '@app/utils/webhooks';
+import { andForget, errorCodeOf, errorKey, formatDateTime, readErrorCode, sendsEveryQuestionByFormat } from '@app/utils/webhooks';
 
 /**
  * The Settings tab's "Webhooks": owners and admins (workspace.manage) send the
@@ -71,6 +71,8 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
     const [stopOld] = useStopOldWebhookSecretsMutation();
     const [sendTest] = useSendWebhookTestMutation();
     const [editing, setEditing] = useState<Editing>(null);
+    // opening another form meanwhile would take this one away, with the answer it waits for
+    const [saving, setSaving] = useState(false);
     const [pending, setPending] = useState<Pending>(null);
     const secrets = useNewSecrets(hooks.data);
     const [busy, setBusy] = useState<string | null>(null);
@@ -143,9 +145,21 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
         );
     };
 
+    const onSaved = (saved: SavedWebhook) => {
+        setEditing(null);
+        if (saved.secret) secrets.show(saved, saved.secret, saved.host, false);
+        else say(t('WEBHOOKS.LIST.SAVED', { host: saved.host }));
+    };
+
     const confirmed = { delete: deleteHook, rotate: rotateSecret, stop: stopOldSecret, switch: switchToSigned };
 
     const editingHook = editing?.kind === 'edit' ? list.find((h) => h.id === editing.id) : undefined;
+    // a colleague deleted it while its form was open
+    if (editing?.kind === 'edit' && hooks.data && !editingHook) {
+        setEditing(null);
+        say(t(errorKey('not_found')), true);
+    }
+    const editor = { workspaceId, formId, variables: variables.data ?? [], onSaved, onSaving: setSaving, onCancel: () => setEditing(null) };
 
     return (
         <>
@@ -175,7 +189,8 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                     <SecretOnce key={secret.value} secret={secret.value} name={secret.name} rotated={secret.rotated} onDone={() => secrets.hide(secret.of.id)} />
                 ))}
 
-                {!loading && !failed && (
+                {/* what was read stays when reading it again fails: a form may be open in it */}
+                {hooks.data && variables.data && (
                     <>
                         {list.length === 0 && editing?.kind !== 'add' && <p className="text-sm text-black-700">{t('WEBHOOKS.LIST.NONE')}</p>}
                         <ul className="flex flex-col gap-3" aria-label={t('WEBHOOKS.LIST.LABEL')}>
@@ -184,17 +199,7 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                 return (
                                     <li key={hook.id} className="flex flex-col gap-3 rounded-lg border border-hairline-strong bg-white p-4" data-testid={`webhook-${hook.id}`}>
                                         {editing?.kind === 'edit' && editing.id === hook.id && editingHook ? (
-                                            <EditWebhook
-                                                workspaceId={workspaceId}
-                                                formId={formId}
-                                                hook={editingHook}
-                                                variables={variables.data ?? []}
-                                                onSaved={() => {
-                                                    setEditing(null);
-                                                    say(t('WEBHOOKS.LIST.SAVED', { host: hook.host }));
-                                                }}
-                                                onCancel={() => setEditing(null)}
-                                            />
+                                            <EditWebhook {...editor} hook={editingHook} />
                                         ) : (
                                             <>
                                                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -225,7 +230,14 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                                     </div>
                                                 </div>
                                                 <div className="flex flex-wrap gap-2">
-                                                    <Button type="button" variant="v2Button" size="sm" disabled={busy === hook.id} onClick={() => setEditing({ kind: 'edit', id: hook.id })} aria-label={t('WEBHOOKS.LIST.EDIT_NAMED', { host: hook.host })}>
+                                                    <Button
+                                                        type="button"
+                                                        variant="v2Button"
+                                                        size="sm"
+                                                        disabled={saving || busy === hook.id}
+                                                        onClick={() => setEditing({ kind: 'edit', id: hook.id })}
+                                                        aria-label={t('WEBHOOKS.LIST.EDIT_NAMED', { host: hook.host })}
+                                                    >
                                                         {t('WEBHOOKS.LIST.EDIT')}
                                                     </Button>
                                                     <Button type="button" variant="v2Button" size="sm" isLoading={busy === hook.id} disabled={busy !== null} onClick={() => test(hook)} aria-label={t('WEBHOOKS.LIST.TEST_NAMED', { host: hook.host })}>
@@ -301,20 +313,10 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                         </ul>
 
                         {editing?.kind === 'add' ? (
-                            <WebhookEditor
-                                workspaceId={workspaceId}
-                                formId={formId}
-                                variables={variables.data ?? []}
-                                onCreated={(created) => {
-                                    setEditing(null);
-                                    secrets.show(created, created.secret, created.host, false);
-                                }}
-                                onSaved={() => setEditing(null)}
-                                onCancel={() => setEditing(null)}
-                            />
+                            <WebhookEditor {...editor} />
                         ) : (
                             <div>
-                                <Button type="button" variant="v2Button" size="sm" onClick={() => setEditing({ kind: 'add' })} data-testid="webhook-add">
+                                <Button type="button" variant="v2Button" size="sm" disabled={saving} onClick={() => setEditing({ kind: 'add' })} data-testid="webhook-add">
                                     {t('WEBHOOKS.LIST.ADD')}
                                 </Button>
                             </div>
@@ -332,19 +334,21 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
  * hold a token): this reads the owner-facing view, which opens it, and only
  * while the webhook is being edited.
  */
-function EditWebhook({ workspaceId, formId, hook, variables, onSaved, onCancel }: { workspaceId: string; formId: string; hook: Webhook; variables: WebhookVariable[]; onSaved: () => void; onCancel: () => void }) {
+function EditWebhook({ hook, ...editor }: Omit<React.ComponentProps<typeof WebhookEditor>, 'webhook'> & { hook: Webhook }) {
     const { t } = useTranslation('builder');
-    const detail = useGetWebhookDetailQuery({ workspaceId, formId, webhookId: hook.id });
-    if (detail.isLoading) return <p className="text-sm text-black-600">{t('WEBHOOKS.LOADING')}</p>;
+    const detail = useGetWebhookDetailQuery({ workspaceId: editor.workspaceId, formId: editor.formId, webhookId: hook.id });
+    // not `isLoading`: that is true again while a failed read is repeated, and the form would lose what was typed
+    if (!detail.data && !detail.error) return <p className="text-sm text-black-600">{t('WEBHOOKS.LOADING')}</p>;
+    const problem = readErrorCode(detail);
     return (
         <>
-            {detail.isError && (
+            {problem && (
                 <p role="alert" className="text-sm font-medium text-[#A83434]">
-                    {t(errorKey(errorCodeOf(detail.error)))}
+                    {t(errorKey(problem))}
                 </p>
             )}
             {/* a webhook whose address cannot be read is edited with the address left empty: entering it again repairs it */}
-            <WebhookEditor workspaceId={workspaceId} formId={formId} variables={variables} webhook={detail.data ?? { ...hook, url: '' }} onCreated={() => undefined} onSaved={onSaved} onCancel={onCancel} />
+            <WebhookEditor {...editor} webhook={detail.data ?? { ...hook, url: '' }} />
         </>
     );
 }

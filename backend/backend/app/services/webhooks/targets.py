@@ -4,6 +4,7 @@ stored address and secrets."""
 from __future__ import annotations
 
 import datetime as dt
+import hmac
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
@@ -68,6 +69,17 @@ class WebhookTargets:
             return self.url(target) == url
         except SecretUnreadable:
             return False
+
+    def has_secret(self, target: Target, secret: str) -> bool:
+        """Whether that is the secret in use (not when it cannot be read)."""
+        try:
+            in_use = self.secret(target)
+        except SecretUnreadable:
+            return False
+        # compared in constant time, as secrets are
+        return in_use is not None and hmac.compare_digest(
+            in_use.encode(), secret.encode()
+        )
 
     def previous_secrets(self, target: Target) -> List[str]:
         """The replaced secrets that still count, in the order to try them. One

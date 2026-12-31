@@ -184,7 +184,7 @@ describe('Deliveries', () => {
     });
 
     it('names every part of a webhook that a change can touch', () => {
-        const parts = ['url', 'previous_secrets', 'fields', 'condition', 'format', 'all_questions', 'enabled'];
+        const parts = ['url', 'secret', 'previous_secrets', 'fields', 'condition', 'format', 'all_questions', 'enabled'];
         for (const tree of [enBuilder.WEBHOOKS as any, nlBuilder.WEBHOOKS as any]) for (const part of parts) expect(tree.CHANGES.FIELD[part], part).toBeTruthy();
         auditState.data = [{ id: 'a1', webhookId: 'w1', event: 'updated', actorId: 'u1', changed: ['url', 'previous_secrets'], host: 'crm.example.com', createdAt: '2026-10-26T10:00:00Z' }];
         render(<WebhookDeliveries workspaceId="ws1" formId="f1" />, { wrapper });

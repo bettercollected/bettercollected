@@ -1,5 +1,5 @@
-"""The signing secret of a webhook, and how it is replaced without cutting off
-its receiver.
+"""The signing secret of a webhook: generated or entered, and replaced without
+cutting off its receiver.
 
 For 24 hours after a change both secrets count. A delivery is signed with the
 new one; when the receiver refuses it, the job sends it again signed with the
@@ -14,11 +14,14 @@ receiver somewhere else never had it.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import secrets as token
+from http import HTTPStatus
 from typing import List, Optional
 
 from backend.app.schemas.webhook import FormWebhookDocument, PreviousSecret
 from backend.app.services.registration.secrets import seal
+from backend.app.services.webhooks.checks import refused
 
 SECRET_PREFIX = "whsec_"
 # how long a replaced secret still counts
@@ -26,10 +29,42 @@ OVERLAP = dt.timedelta(hours=24)
 # how many are kept: more than one, so replacing a secret that was lost before
 # the receiver had it does not cut the receiver off
 MAX_PREVIOUS = 3
+# an entered secret is visible ASCII: both sides then sign with the same bytes
+_ENTERED = re.compile(r"[\x21-\x7e]{24,256}")
+# and not trivially guessable: with one captured delivery and its signature, a
+# secret such as "aaaa..." or "passwordpassword..." is found offline and lets
+# anyone sign deliveries. Random keys (hex, base64, a generated one) pass easily.
+_MIN_DISTINCT = 8
+
+
+def _weak(secret: str) -> bool:
+    """Too few different characters, or one shorter piece repeated."""
+    if len(set(secret)) < _MIN_DISTINCT:
+        return True
+    # a piece at most half as long, said over and over (the last time perhaps
+    # cut short): "passwordpasswordpassw" has period 8
+    return any(
+        secret[period:] == secret[:-period] for period in range(1, len(secret) // 2 + 1)
+    )
 
 
 def new_secret() -> str:
     return SECRET_PREFIX + token.token_urlsafe(32)
+
+
+def entered(secret: Optional[str]) -> Optional[str]:
+    """The secret a person typed, None when they left it empty. Checked here and
+    not by the request model, whose error would name the value."""
+    if not secret:
+        return None
+    if not _ENTERED.fullmatch(secret) or _weak(secret):
+        raise refused(
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+            "invalid_secret",
+            "A secret has 24 to 256 letters, digits or symbols, without spaces, "
+            "with at least 8 different characters and no part repeated over and over.",
+        )
+    return secret
 
 
 def retire(holder: FormWebhookDocument, now: dt.datetime) -> None:

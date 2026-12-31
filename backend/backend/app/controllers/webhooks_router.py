@@ -1,5 +1,5 @@
 from http import HTTPStatus
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from classy_fastapi import Routable, delete, get, patch, post
 from common.ids import RecordId
@@ -34,8 +34,8 @@ from backend.app.services.webhooks.service import (
 class WebhooksRouter(Routable):
     """Sending a form's submissions to an https address of the workspace's own
     (docs/webhooks.md). Owners and admins configure; whoever edits the form or
-    reads the audit log sees the delivery log. The signing secret is shown
-    once, when it is created or rotated: no other response carries one."""
+    reads the audit log sees the delivery log. A signing secret is shown once,
+    by the answer that generated it: no other response carries one."""
 
     @get("/{workspace_id}/webhooks/status")
     async def webhooks_status(
@@ -76,7 +76,7 @@ class WebhooksRouter(Routable):
         responses={
             422: {
                 "description": "webhooks_off, invalid_url, not_https, not_allowed, "
-                "unreachable, invalid_key, too_many_webhooks, ..."
+                "unreachable, invalid_secret, invalid_key, too_many_webhooks, ..."
             },
         },
     )
@@ -86,7 +86,8 @@ class WebhooksRouter(Routable):
         form_id: str,
         request: WebhookCreateDto,
         user: User = Depends(get_full_user),
-    ) -> WebhookCreatedDto:
+    ) -> Union[WebhookCreatedDto, WebhookDto]:
+        """The answer has the secret only when it was generated here."""
         return await container.webhook_service().create_webhook(
             workspace_id, form_id, request, user
         )
