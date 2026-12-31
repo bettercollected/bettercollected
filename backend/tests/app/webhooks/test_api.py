@@ -245,6 +245,21 @@ async def test_a_webhook_of_another_workspace_or_form_is_not_there(workspace, wo
     assert len(await service().list_webhooks(workspace_1.id, other_form.form_id, testUser1)) == 1
 
 
+async def test_an_id_that_no_database_takes_is_not_there_either(client: AsyncClient, workspace):
+    form = await publish(workspace)
+    hook = f"/api/v1/workspaces/{workspace.id}/forms/{form.form_id}/webhooks/%00"
+    for method, path in (
+        ("GET", "/detail"),
+        ("PATCH", ""),
+        ("POST", "/rotate-secret"),
+        ("POST", "/test"),
+        ("DELETE", ""),
+    ):
+        body = {"json": {"enabled": False}} if method == "PATCH" else {}
+        answer = await client.request(method, hook + path, cookies=_cookies(testUser), **body)
+        assert answer.status_code == 404, (method, path)
+
+
 # --------------------------------------------------------------- test event
 
 
@@ -547,7 +562,7 @@ async def test_address_checks_are_rate_limited_per_workspace(workspace, workspac
     """Saving an address resolves the name and says whether it is public, so the
     number of checks is bounded (the answer is an oracle for private names)."""
     from backend.app.services.registration import client
-    from backend.app.services.webhooks.service import URL_CHECK_PER_WINDOW
+    from backend.app.services.webhooks.checks import URL_CHECK_PER_WINDOW
 
     form = await publish(workspace)
     created = await make_webhook(workspace, form)

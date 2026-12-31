@@ -1,6 +1,13 @@
 """Builders shared by the webhook tests. Everything here is synthetic."""
 
+import asyncio
+
+import pytest
+from common.records.codec import row_values
+from sqlalchemy import delete
+
 from backend.app.container import container
+from backend.app.exceptions import HTTPException
 from backend.app.services.webhooks.service import FieldDto, WebhookCreateDto
 from tests.app.controllers.data import testUser
 
@@ -17,6 +24,30 @@ async def make_webhook(workspace, form, fields=("name", "age"), user=testUser, *
     return await container.webhook_service().create_webhook(
         workspace.id, form.form_id, WebhookCreateDto(**values), user
     )
+
+
+async def meanwhile(repo, row_id, change, other):
+    """``other()`` while ``change(stored)`` is made to a row (None: the row is
+    deleted) and not committed yet. It has to wait for that: with the row as it
+    was it would undo the change."""
+    row = repo.row
+    async with repo._session() as session, session.begin():
+        stored = await repo._locked(session, row.id == str(row_id))
+        if change is None:
+            await session.execute(delete(row).where(row.id == str(row_id)))
+        else:
+            change(stored)
+            await session.execute(repo._upsert_statement(row_values(stored)))
+        waiting = asyncio.create_task(other())
+        await asyncio.sleep(0.3)
+        assert not waiting.done()
+    return await asyncio.wait_for(waiting, 20)
+
+
+async def refused(awaitable) -> HTTPException:
+    with pytest.raises(HTTPException) as raised:
+        await awaitable
+    return raised.value
 
 
 async def logs_of(form=None):

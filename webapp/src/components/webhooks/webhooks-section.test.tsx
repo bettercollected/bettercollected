@@ -314,18 +314,91 @@ describe('the list', () => {
                 formId: 'f1',
                 webhookId: 'w1',
                 body: {
-                    url: 'https://hooks.example.org/in?key=tok-1',
                     fields: [
                         { source: 'name', key: 'full_name' },
                         { source: 'age', key: 'age' }
-                    ],
-                    enabled: true,
-                    condition: null
+                    ]
                 }
             })
         );
         expect(await screen.findByText('The webhook for hooks.example.org was saved.')).toBeInTheDocument();
         expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument();
+    });
+
+    it('sends only what was changed here, so what a colleague changed meanwhile is not undone', async () => {
+        updateMock.mockReturnValue(ok(hook()));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        const edit = () => fireEvent.click(screen.getByRole('button', { name: /Edit the webhook for (hooks|theirs)/ }));
+        const save = async () => {
+            updateMock.mockClear();
+            fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+            await waitFor(() => expect(updateMock).toHaveBeenCalled());
+            await waitFor(() => expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument());
+            return updateMock.mock.calls[0][0].body;
+        };
+        edit();
+        fireEvent.click(screen.getByLabelText('Age'));
+        // the window got the focus back, so the page read everything again
+        const condition = { operator: 'AND', conditions: [{ fieldId: 'age', fieldType: 'number', comparison: 'GREATER_THAN', value: 18 }] } as any;
+        hooksState.data = [hook({ host: 'theirs.example.org', enabled: false, condition })];
+        detailState.data = { ...hooksState.data[0], url: 'https://theirs.example.org/in' };
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        expect(Object.keys(await save())).toEqual(['fields']);
+        edit();
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/other' } });
+        expect(await save()).toEqual({ url: 'https://hooks.example.org/other' });
+        edit();
+        fireEvent.click(screen.getByRole('switch', { name: 'Send new submissions to this address' }));
+        expect(await save()).toEqual({ enabled: true });
+    });
+
+    it("keeps a colleague's switch-off when the editor left open never touched the switch", async () => {
+        updateMock.mockReturnValue(ok(hook()));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        // a colleague switched it off while this editor was open
+        hooksState.data = [hook({ enabled: false })];
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/other' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock).toHaveBeenCalled());
+        expect(updateMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/other' });
+    });
+
+    it('closes without a request when nothing was changed', () => {
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument();
+        expect(updateMock).not.toHaveBeenCalled();
+    });
+
+    it('saves a webhook whose questions were taken out of the form, or cannot be sent any more', async () => {
+        const fields = [
+            { source: 'removed', key: 'full_name' },
+            { source: 'upload', key: 'document' },
+            { source: 'name', key: 'name' }
+        ];
+        hooksState.data = [hook({ fields })];
+        detailState.data = { ...hook({ fields }), url: 'https://hooks.example.org/in' };
+        updateMock.mockReturnValue(ok(hook()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        const edit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        const save = async () => {
+            updateMock.mockClear();
+            fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+            await waitFor(() => expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument());
+            return updateMock.mock.calls[0][0].body;
+        };
+        edit();
+        expect(screen.getByLabelText('Document')).not.toBeChecked();
+        expect(screen.getByText('1 question will be sent.')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/other' } });
+        expect(await save()).toEqual({ url: 'https://hooks.example.org/other' });
+        // the server would refuse them, and the name of one that nobody sees is free again
+        edit();
+        fireEvent.change(screen.getByLabelText('Name in the sent data'), { target: { value: 'full_name' } });
+        expect(await save()).toEqual({ fields: [{ source: 'name', key: 'full_name' }] });
     });
 
     it('saves a condition with the webhook, and removes it with null', async () => {
@@ -339,7 +412,7 @@ describe('the list', () => {
         fireEvent.click(screen.getByRole('switch', { name: 'Only run when' }));
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(updateMock).toHaveBeenCalled());
-        expect(updateMock.mock.calls[0][0].body.condition).toBeNull();
+        expect(updateMock.mock.calls[0][0].body).toEqual({ condition: null });
     });
 
     it('never asks for an address until a webhook is edited, and the list shows none', () => {
@@ -444,9 +517,7 @@ describe('webhooks that came from built-in actions', () => {
         fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://new.example.org/in' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(updateMock).toHaveBeenCalled());
-        const body = updateMock.mock.calls[0][0].body;
-        expect(body.url).toBe('https://new.example.org/in');
-        expect('fields' in body).toBe(false);
+        expect(updateMock.mock.calls[0][0].body).toEqual({ url: 'https://new.example.org/in' });
     });
 
     it('lets a switched webhook keep every question until some are ticked', async () => {
@@ -458,9 +529,13 @@ describe('webhooks that came from built-in actions', () => {
         expect(screen.getByTestId('webhook-w3')).toHaveTextContent('Every question is sent');
         fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for new.example.org' }));
         expect(screen.getByTestId('webhook-sends-every-question')).toHaveTextContent('new ones included');
+        // ticked and thought better of: that is every question again
+        fireEvent.click(screen.getByLabelText('Full name'));
+        fireEvent.click(screen.getByLabelText('Full name'));
+        fireEvent.click(screen.getByRole('switch', { name: 'Send new submissions to this address' }));
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
-        expect('fields' in updateMock.mock.calls[0][0].body).toBe(false);
+        expect(updateMock.mock.calls[0][0].body).toEqual({ enabled: false });
         updateMock.mockClear();
         fireEvent.click(await screen.findByRole('button', { name: 'Edit the webhook for new.example.org' }));
         fireEvent.click(screen.getByLabelText('Full name'));

@@ -168,7 +168,7 @@ python -m backend.migrate_builtins rollback [--workspace <id>]
 
 The old entries are switched on again as they were (and the Sheets mark removed), the moved webhooks and email actions are switched **off** and their rows and logs kept. It needs the executor to be running.
 **Anything a creator changed on a moved webhook or email action after the move (its address, questions, words, condition) is not carried back:** the old action returns with the settings it had, and the changed one is kept, switched off and unused. Running `apply` again
-finds the same rows (their ids are derived from the form and the action): none is added twice.
+finds the same rows (their ids are derived from the form and the action): none is added twice. **It writes them again from the old action**, and so replaces what a creator changed on them, the signing secret included.
 
 ## Exit codes
 

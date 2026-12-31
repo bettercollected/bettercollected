@@ -8,7 +8,7 @@ import ActionConditionEditor, { conditionIncomplete } from '@app/components/emai
 import { Field, inputClass } from '@app/components/registration/field';
 import { Button } from '@app/shadcn/components/ui/button';
 import { Switch } from '@app/shadcn/components/ui/switch';
-import { ActionCondition, WebhookDetail, WebhookVariable, WebhookWithSecret, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
+import { ActionCondition, WebhookDetail, WebhookInput, WebhookVariable, WebhookWithSecret, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
 import { variableTypeKey } from '@app/utils/registration';
 import { MAX_FIELDS, defaultKeyOf, errorCodeOf, errorField, errorKey, isValidKey, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
 
@@ -36,12 +36,20 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
     };
     const [create, { isLoading: creating }] = useCreateWebhookMutation();
     const [update, { isLoading: updating }] = useUpdateWebhookMutation();
-    const [url, setUrl] = useState(webhook?.url ?? '');
+    // what the form started from. The page reads again whenever its window gets the focus: what a colleague changed
+    // meanwhile is not a change made here, and saving must not undo it
+    const [start] = useState(() => ({
+        url: webhook?.url ?? '',
+        on: webhook?.enabled ?? true,
+        // source -> the name it gets in the body
+        chosen: Object.fromEntries((webhook?.fields ?? []).map((f) => [f.source, f.key])) as Record<string, string>,
+        condition: webhook?.condition ?? null
+    }));
+    const [url, setUrl] = useState(start.url);
     const [urlTouched, setUrlTouched] = useState(false);
-    const [on, setOn] = useState(webhook?.enabled ?? true);
-    // source -> the name it gets in the body
-    const [chosen, setChosen] = useState<Record<string, string>>(() => Object.fromEntries((webhook?.fields ?? []).map((f) => [f.source, f.key])));
-    const [condition, setCondition] = useState<ActionCondition | null>(webhook?.condition ?? null);
+    const [on, setOn] = useState(start.on);
+    const [chosen, setChosen] = useState(start.chosen);
+    const [condition, setCondition] = useState<ActionCondition | null>(start.condition);
     const [serverErrors, setServerErrors] = useState<{ url?: string; fields?: string; condition?: string; general?: string }>({});
     const [keyErrors, setKeyErrors] = useState<Record<string, string>>({});
     const urlField = useRef<HTMLInputElement>(null);
@@ -59,9 +67,11 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
     const problem = urlProblem(url);
     const urlError = serverErrors.url ?? (urlTouched && problem ? t(problem === 'empty' ? 'WEBHOOKS.EDITOR.URL_EMPTY' : problem === 'not_https' ? 'WEBHOOKS.ERROR.not_https' : 'WEBHOOKS.ERROR.invalid_url') : null);
     const choosable = (v: WebhookVariable) => v.supported;
-    const count = Object.keys(chosen).length;
     const saving = creating || updating;
     const names = useMemo(() => variables.filter(choosable), [variables]);
+    // a question that was taken out of the form since, or that cannot be sent any more, is refused by the server
+    const sent = Object.entries(chosen).filter(([source]) => names.some((v) => v.source === source));
+    const count = sent.length;
 
     const toggle = (source: string, checked: boolean) => {
         setServerErrors((e) => ({ ...e, fields: undefined }));
@@ -79,7 +89,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
         setUrlTouched(true);
         const badKeys: Record<string, string> = {};
         const seen = new Set<string>();
-        for (const [source, key] of Object.entries(chosen)) {
+        for (const [source, key] of sent) {
             const name = key.trim();
             if (!isValidKey(name)) badKeys[source] = t('WEBHOOKS.ERROR.invalid_key');
             else if (seen.has(name)) badKeys[source] = t('WEBHOOKS.EDITOR.KEY_TAKEN');
@@ -96,11 +106,16 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
             setServerErrors({ fields: t('WEBHOOKS.ERROR.too_many_fields') });
             return;
         }
-        const fields = Object.entries(chosen).map(([source, key]) => ({ source, key: key.trim() }));
+        // only what was changed here: an unchanged switch would turn on again what a colleague turned off meanwhile
+        const body: WebhookInput = {};
         // questions are sent only when there is something to pick: a format that sends every question takes none, and an
         // envelope that sends every question keeps doing so until some are ticked
-        const withFields = !everyByFormat && !(everyUntilPicked && fields.length === 0);
-        const body = { url: url.trim(), ...(withFields ? { fields } : {}), enabled: on, condition };
+        const withFields = !everyByFormat && !(everyUntilPicked && count === 0);
+        if (withFields && (!webhook || chosen !== start.chosen)) body.fields = sent.map(([source, key]) => ({ source, key: key.trim() }));
+        if (!webhook || on !== start.on) body.enabled = on;
+        if (!webhook || condition !== start.condition) body.condition = condition;
+        if (url.trim() !== start.url) body.url = url.trim();
+        if (Object.keys(body).length === 0) return onCancel();
         const response: any = webhook ? await update({ workspaceId, formId, webhookId: webhook.id, body }) : await create({ workspaceId, formId, body });
         if (response.error) {
             const code = errorCodeOf(response.error);
@@ -165,11 +180,11 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
                     {names.length === 0 && <p className="text-sm text-black-700">{t('WEBHOOKS.EDITOR.NO_FIELDS')}</p>}
                     <ul className="flex flex-col divide-y divide-app-wash-strong rounded-md border border-app-edge">
                         {variables.map((variable, index) => {
-                            const key = chosen[variable.source];
+                            const can = choosable(variable);
+                            const key = can ? chosen[variable.source] : undefined;
                             const id = `webhook-var-${index}`;
                             const keyId = `${id}-key`;
                             const error = keyErrors[variable.source];
-                            const can = choosable(variable);
                             return (
                                 <li key={variable.source} className="flex flex-col gap-2 px-3 py-2.5" data-testid={`webhook-variable-${variable.source}`}>
                                     <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
