@@ -420,6 +420,19 @@ describe('the list', () => {
         expect(await save()).toEqual({ enabled: true });
     });
 
+    it("keeps a colleague's switch-off when the editor left open never touched the switch", async () => {
+        updateMock.mockReturnValue(ok(hook()));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        // a colleague switched it off while this editor was open
+        hooksState.data = [hook({ enabled: false })];
+        rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/other' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock).toHaveBeenCalled());
+        expect(updateMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/other' });
+    });
+
     it('closes without a request when nothing was changed', () => {
         render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
         fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));

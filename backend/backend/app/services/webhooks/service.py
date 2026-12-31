@@ -87,6 +87,11 @@ TEST_WINDOW_SECONDS = 60
 _OPEN_STATES = (LogStatus.PENDING, LogStatus.RETRYING)
 
 
+class _Unchanged(Exception):
+    """Raised inside a change's ``apply`` when it writes nothing: the change is
+    undone instead of touching the webhook."""
+
+
 @dataclass(frozen=True)
 class Outcome:
     status: str
@@ -549,37 +554,34 @@ class WebhookService:
         enabling = request.enabled is True
         if enabling:
             refuse_when_off()
-        changed: List[str] = []
-        # what is written, onto the webhook as it is stored by then
-        values: Dict[str, Any] = {}
+        # The values asked for are checked here, on the copy read above (the
+        # checks look up names and forms, which is not done under the row
+        # lock). Whether each one is a change is decided in ``apply``, on the
+        # webhook as it is stored by then: a colleague's change made meanwhile
+        # is neither kept by mistake nor reported as ours.
         format_ = document.format
-        if request.format is not None and request.format != format_:
+        moving = request.format is not None and request.format != format_
+        if moving:
             if format_ != formats.LEGACY_LIST:
                 raise _refused(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
                     "format_locked",
                     "Only a legacy list webhook can be moved to the signed format.",
                 )
-            format_ = values["format"] = formats.ENVELOPE
-            # a legacy list sent every question: so does the envelope it moves
-            # to, unless the creator picks questions in the same request
-            values["all_questions"] = request.fields is None
-            changed.append("format")
-        address: Optional[Tuple[str, str]] = None  # a new one: (url, host)
+            format_ = formats.ENVELOPE
+        address: Optional[Tuple[str, str]] = None  # asked for: (url, host)
         if request.url is not None:
             address = await checked_url(
                 self._limiter, request.url, workspace_id, format_
             )
-            if self._targets.has_url(self._targets.of(document), address[0]):
-                address = None
-            else:
-                changed.append("url")
-        elif enabling and not document.enabled:
+        elif enabling:
             # switched on: the address is checked again, not trusted from when
-            # it was saved
+            # it was saved (also when this copy says it is on: a colleague may
+            # have switched it off meanwhile)
             await checked_url(
                 self._limiter, self._open_url(document), workspace_id, format_
             )
+        fields: Optional[List[Any]] = None
         if request.fields is not None:
             if format_ != formats.ENVELOPE:
                 raise _refused(
@@ -590,36 +592,66 @@ class WebhookService:
             fields = await self._checked_fields(
                 await self._form_for_variables(form_id), request.fields
             )
-            if fields != document.fields:
-                values["fields"] = fields
-                changed.append("fields")
-            if values.get("all_questions", document.all_questions):
-                # the creator picked the questions: not every one any more
-                values["all_questions"] = False
-                changed.append("all_questions")
-        if "condition" in request.model_fields_set:
+        setting_condition = "condition" in request.model_fields_set
+        condition = None
+        if setting_condition:
             condition = action_conditions.checked_condition(
                 await self._form_for_variables(form_id), request.condition
             )
-            if condition != document.condition:
-                values["condition"] = condition
-                changed.append("condition")
-        if request.enabled is not None and request.enabled != document.enabled:
-            values["enabled"] = request.enabled
-            changed.append("enabled")
         now = self._clock()
-        if not changed:
-            return _webhook_dto(document, now)
+        changed: List[str] = []
+        unchanged: List[FormWebhookDocument] = []
 
         def apply(stored: FormWebhookDocument) -> None:
-            if address is not None:
+            changed.clear()
+            if moving and stored.format != formats.ENVELOPE:
+                if stored.format != formats.LEGACY_LIST:
+                    raise _refused(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        "format_locked",
+                        "Only a legacy list webhook can be moved to the signed format.",
+                    )
+                stored.format = formats.ENVELOPE
+                # a legacy list sent every question: so does the envelope it
+                # moves to, unless the creator picks questions in the same request
+                stored.all_questions = fields is None
+                changed.append("format")
+            if address is not None and not self._targets.has_url(
+                self._targets.of(stored), address[0]
+            ):
                 url, stored.host = address
                 stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
-            for name, value in values.items():
-                setattr(stored, name, value)
+                changed.append("url")
+            if fields is not None:
+                if stored.format != formats.ENVELOPE:
+                    raise _refused(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        "format_has_no_fields",
+                        "This format sends every question; there is nothing to pick.",
+                    )
+                if fields != stored.fields:
+                    stored.fields = fields
+                    changed.append("fields")
+                if stored.all_questions:
+                    # the creator picked the questions: not every one any more
+                    stored.all_questions = False
+                    changed.append("all_questions")
+            if setting_condition and condition != stored.condition:
+                stored.condition = condition
+                changed.append("condition")
+            if request.enabled is not None and request.enabled != stored.enabled:
+                stored.enabled = request.enabled
+                changed.append("enabled")
+            if not changed:
+                # nothing to write: answer with the webhook as it is stored
+                unchanged.append(stored.model_copy(deep=True))
+                raise _Unchanged()
             stored.updated_by = str(user.id)
 
-        document = await self._change(workspace_id, form_id, webhook_id, apply)
+        try:
+            document = await self._change(workspace_id, form_id, webhook_id, apply)
+        except _Unchanged:
+            return _webhook_dto(unchanged[0], now)
         if changed == ["enabled"]:
             await self._record(
                 document, "enabled" if document.enabled else "disabled", user
