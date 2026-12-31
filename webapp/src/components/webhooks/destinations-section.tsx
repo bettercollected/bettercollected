@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import Link from 'next/link';
 
@@ -69,6 +69,7 @@ export default function DestinationsSection() {
     // button is gone by then. Nowhere when a new secret is shown, as that notice takes the focus itself
     const heading = useRef<HTMLHeadingElement>(null);
     const focusNext = useRef<HTMLElement | null>(null);
+    const closeAskButton = useRef<HTMLButtonElement>(null);
     const moveFocus = (event: Event) => {
         event.preventDefault();
         const next = focusNext.current;
@@ -134,6 +135,12 @@ export default function DestinationsSection() {
     );
 
     const inUse = ask?.kind === 'delete' ? (refusal.forms ?? ask.destination.forms) : [];
+    // A refused delete takes the confirm button away with the rest of the
+    // question: the focus goes to the button that is left, and the reason is
+    // announced once (the list replaced what was there).
+    useEffect(() => {
+        if (refusal.forms) closeAskButton.current?.focus();
+    }, [refusal.forms]);
     const text = ask ? ASK_TEXT[ask.kind] : ASK_TEXT.rotate;
     const askTitle = t(`WEBHOOKS.DESTINATIONS.${inUse.length > 0 ? 'IN_USE_TITLE' : text.title}`, { name: ask?.destination.name });
 
@@ -234,13 +241,18 @@ export default function DestinationsSection() {
                             ))}
                         </ul>
                     )}
+                    {refusal.forms && (
+                        <p role="alert" className="sr-only">
+                            {t('WEBHOOKS.DESTINATIONS.IN_USE_TEXT', { count: inUse.length })}
+                        </p>
+                    )}
                     {refusal.message && (
                         <p role="alert" className="rounded-md bg-bad-tint px-3 py-2 text-sm text-bad">
                             {refusal.message}
                         </p>
                     )}
                     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                        <Button type="button" variant="v2Button" disabled={busy} onClick={closeAsk}>
+                        <Button ref={closeAskButton} type="button" variant="v2Button" disabled={busy} onClick={closeAsk}>
                             {t(inUse.length > 0 ? 'WEBHOOKS.DESTINATIONS.CLOSE' : 'WEBHOOKS.EDITOR.CANCEL')}
                         </Button>
                         {inUse.length === 0 && (

@@ -106,7 +106,11 @@ def normalise(url: str) -> Tuple[str, str]:
     raw_host = (parts.hostname or "").rstrip(".")
     if not raw_host or ":" in raw_host:
         raise invalid  # no host, or an IPv6 literal
-    host = _ascii_host(raw_host)
+    # a full stop other than "." (such as "。") becomes "." only when converted,
+    # so a trailing one is dropped here as "example.org." is above
+    host = _ascii_host(raw_host).rstrip(".")
+    if not host:
+        raise invalid
     # only the host may be non-ASCII; the rest is already percent-encoded
     if not (parts.path + parts.query).isascii():
         raise invalid

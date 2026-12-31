@@ -81,7 +81,10 @@ describe('names, codes and keys', () => {
     });
 
     it('takes the secrets the server takes (24 to 256 printable characters, no spaces)', () => {
-        for (const good of ['a'.repeat(24), 'x'.repeat(256), '!"#$%&~[]{}|0123456789-_']) expect(isValidSecret(good), good).toBe(true);
+        const long = Array.from({ length: 256 }, (_, i) => String.fromCharCode(0x21 + ((i * 37 + (i >> 3)) % 94))).join('');
+        for (const good of ['k3Y9-qL2_vZ8+wR5!mN7@tP4', long, '!"#$%&~[]{}|0123456789-_', 'whsec_lRFsz1P7ugHLVCSJ1lgNp7m9']) expect(isValidSecret(good), good).toBe(true);
+        // too few different characters, or a short piece repeated
+        for (const weak of ['a'.repeat(24), 'x'.repeat(256), 'passwordpasswordpassword', 'passwordpasswordpasswordpass', 'abcdefghabcdefghabcdefgh']) expect(isValidSecret(weak), weak).toBe(false);
         for (const bad of ['', 'a'.repeat(23), 'a'.repeat(257), 'a'.repeat(23) + ' ', 'a'.repeat(23) + 'é', 'a'.repeat(23) + '\n', 'a'.repeat(24) + '\n']) expect(isValidSecret(bad), JSON.stringify(bad)).toBe(false);
     });
 
