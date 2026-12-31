@@ -30,6 +30,7 @@ from tests.app.webhooks.helpers import (
     logs_of,
     make_destination,
     make_webhook,
+    meanwhile,
     refused,
     signed_with,
 )
@@ -640,3 +641,23 @@ async def test_a_test_event_goes_to_the_destination(world):
     (request,) = world.tls.requests
     assert signed_with(request, world.shared.secret)
     assert list(json.loads(request.body)["data"]) == ["age", "colours"]
+
+
+async def test_a_webhook_that_leaves_waits_for_a_rotation_being_written(world):
+    """The destination's secret is being rotated while the webhook leaves it:
+    the webhook waits for that, and takes along the newest secret, so the
+    receiver that already switched to it is not cut off."""
+    newest = signing.new_secret()
+
+    def rotated(stored):
+        signing.replace(stored, destinations()._crypto, newest, utcnow())
+
+    await meanwhile(
+        container.webhook_destination_repo(),
+        world.shared.id,
+        rotated,
+        lambda: update(world, world.one, world.hook_one, url=URL, secret=OWN),
+    )
+    world.tls.handler = knows(newest)
+    outcome, row = await run(await queued(world, world.one))
+    assert outcome.status == "delivered" and row.previous_secret_used

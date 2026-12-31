@@ -20,6 +20,7 @@ from backend.app.schemas.workspace_audit_event import (
 )
 from backend.app.services.webhooks import destinations as destinations_module
 from backend.app.services.webhooks.destinations import DestinationUpdateDto
+from backend.app.services.webhooks.sealing import seal_url
 from backend.config import settings
 from tests.app.controllers.data import testUser, testUser1
 from tests.app.controllers.test_permission_matrix import _cookies
@@ -393,3 +394,89 @@ async def test_over_http_text_that_no_database_takes_is_refused(
         answer = await call(method, path, half)
         assert answer.status_code == 422, (method, path, answer.text)
         assert answer.json()["code"] == "invalid_name"
+
+
+# ------------------------------------------ two admins editing at the same time
+
+
+def changed_after_reading(monkeypatch, colleague):
+    """``colleague()`` runs right after the edit has read the destination,
+    before it checks its values and writes."""
+    read = destinations()._destination_of
+    pending = [colleague]
+
+    async def read_then_colleague(*args):
+        document = await read(*args)
+        if pending:
+            await pending.pop()()  # the colleague's own edit reads normally
+        return document
+
+    monkeypatch.setattr(destinations(), "_destination_of", read_then_colleague)
+
+
+async def address_of(world):
+    targets = destinations()._targets
+    return targets.url(targets.of_destination(await stored(world)))
+
+
+async def test_putting_the_address_back_counts_after_a_colleague_changed_it(
+    world, monkeypatch
+):
+    """A's copy still had the old address; meanwhile B moved it. A's "back to
+    the old address" is a move on the stored destination: made, and recorded
+    before it was written."""
+    changed_after_reading(monkeypatch, lambda: change(world, url=ELSEWHERE))
+    await change(world, url=URL)
+    assert await address_of(world) == URL
+    entries = await audit_events(world.workspace, WEBHOOK_DESTINATION_UPDATED)
+    # B's move and A's, each recorded
+    assert [tuple(e.changed or ()) for e in entries] == [("url",), ("url",)]
+
+
+async def test_a_move_only_the_stored_destination_shows_is_still_recorded_first(
+    world, monkeypatch
+):
+    async def moved_by_colleague():
+        # written straight to the store: the audit log is down for everyone
+        crypto = destinations()._crypto
+
+        def move(stored):
+            stored.url_sealed = seal_url(crypto, world.workspace.id, stored.id, ELSEWHERE)
+            stored.host = "elsewhere.example.net"
+
+        await container.webhook_destination_repo().change(
+            world.workspace.id, world.shared.id, move
+        )
+
+    changed_after_reading(monkeypatch, moved_by_colleague)
+    fail_audit(monkeypatch)
+    error = await refused(change(world, url=URL))
+    assert code_of(error) == "audit_unavailable"
+    monkeypatch.undo()
+    assert await address_of(world) == ELSEWHERE
+
+
+async def test_renaming_back_counts_after_a_colleague_renamed_it(world, monkeypatch):
+    before = (await stored(world)).name
+    changed_after_reading(monkeypatch, lambda: change(world, name="Their name"))
+    await change(world, name=before)
+    assert (await stored(world)).name == before
+
+
+async def test_stopping_during_a_rotation_stops_the_secret_it_replaced(
+    world, monkeypatch
+):
+    changed_after_reading(
+        monkeypatch,
+        lambda: destinations().rotate_secret(
+            world.workspace.id, world.shared.id, testUser
+        ),
+    )
+    await destinations().stop_old_secrets(world.workspace.id, world.shared.id, testUser)
+    assert (await stored(world)).previous_secrets == []
+
+
+async def test_an_edit_that_changes_nothing_writes_nothing(world):
+    before = await stored(world)
+    await change(world, url=URL, name=before.name)
+    assert (await stored(world)).updated_at == before.updated_at

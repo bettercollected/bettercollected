@@ -5,3 +5,5 @@
   address and secret. After going back to the previous release, do not change a webhook that
   uses a destination there: its save drops the destination, which then has to be chosen again.
   It sends nothing for such a webhook.
+  When upgrading, start using destinations only once every backend and jobs worker runs this
+  version: an older one sends nothing for a webhook that uses one.

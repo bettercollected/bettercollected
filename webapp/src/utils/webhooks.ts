@@ -159,8 +159,18 @@ export const urlProblemKey = (problem: 'empty' | 'not_https' | 'invalid_url') =>
 /** The host name of an address that `urlProblem` accepts, as the server shows it: without a dot at the end. */
 export const hostOf = (value: string) => new URL(value.trim()).hostname.replace(/\.+$/, '');
 
-/** Whether a secret someone entered can be used (the server decides). */
-export const isValidSecret = (value: string) => SECRET_PATTERN.test(value);
+/** At least this many different characters in an entered secret. */
+export const SECRET_MIN_DISTINCT = 8;
+
+/** Too few different characters, or a piece at most half as long said over and over ("passwordpassw..."): guessed offline from one signed delivery. */
+const isWeakSecret = (value: string) => {
+    if (new Set(value).size < SECRET_MIN_DISTINCT) return true;
+    for (let period = 1; period <= value.length / 2; period++) if (value.slice(period) === value.slice(0, -period)) return true;
+    return false;
+};
+
+/** Whether a secret someone entered can be used (the server decides; this is `signing.entered`'s rule). */
+export const isValidSecret = (value: string) => SECRET_PATTERN.test(value) && !isWeakSecret(value);
 
 /** Whether a webhook sends every question, so there is nothing to pick: a built-in action that moved here (`legacy_list`, `slack`, `discord`). */
 export const sendsEveryQuestionByFormat = (format?: string | null) => !!format && format !== 'envelope';
