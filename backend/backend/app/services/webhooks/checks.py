@@ -1,5 +1,5 @@
-"""How the webhook services refuse a request, and the check of an address: which
-ones are allowed, and how often one may be checked."""
+"""What a form's webhooks and a workspace's destinations check and refuse in the
+same way: an address, and how often one may be checked."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ URL_CHECK_PER_WINDOW = 30
 URL_CHECK_WINDOW_SECONDS = 60
 
 
-def refused(status: HTTPStatus, code: str, message: str) -> HTTPException:
-    return HTTPException(status, content={"code": code, "message": message})
+def refused(status: HTTPStatus, code: str, message: str, **more) -> HTTPException:
+    return HTTPException(status, content={"code": code, "message": message, **more})
 
 
 def not_found(message: str = MESSAGE_NOT_FOUND) -> HTTPException:

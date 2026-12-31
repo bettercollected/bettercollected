@@ -9,7 +9,9 @@ from sqlalchemy import delete
 from backend.app.container import container
 from backend.app.exceptions import HTTPException
 from backend.app.models.workspace import WorkspaceFormSettings
+from backend.app.schemas.webhook import FormWebhookDocument
 from backend.app.services.webhooks import payload
+from backend.app.services.webhooks.destinations import DestinationCreateDto
 from backend.app.services.webhooks.service import FieldDto, WebhookCreateDto
 from tests.app.controllers.data import testUser
 
@@ -25,6 +27,27 @@ async def make_webhook(workspace, form, fields=("name", "age"), user=testUser, *
     values.update(overrides)
     return await container.webhook_service().create_webhook(
         workspace.id, form.form_id, WebhookCreateDto(**values), user
+    )
+
+
+async def make_destination(workspace, name="Case system", user=testUser, **overrides):
+    values = dict(name=name, url=URL)
+    values.update(overrides)
+    return await container.webhook_destination_service().create_destination(
+        workspace.id, DestinationCreateDto(**values), user
+    )
+
+
+async def store_on_destination(workspace_id, form_id, destination_id):
+    """A webhook of the form that uses the destination, stored as it is."""
+    return await container.form_webhook_repo().save(
+        FormWebhookDocument(
+            workspace_id=workspace_id,
+            form_id=str(form_id),
+            destination_id=str(destination_id),
+            url_sealed="",
+            host="",
+        )
     )
 
 
@@ -61,6 +84,12 @@ async def refused(awaitable) -> HTTPException:
     with pytest.raises(HTTPException) as raised:
         await awaitable
     return raised.value
+
+
+def code_of(error: HTTPException) -> str:
+    return (
+        error.content["code"] if isinstance(error.content, dict) else str(error.content)
+    )
 
 
 def signed_with(request, *secrets) -> bool:

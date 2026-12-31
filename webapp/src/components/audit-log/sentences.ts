@@ -74,6 +74,9 @@ export const AUDIT_EVENTS = [
     'form_registration_enabled',
     'form_registration_changed',
     'form_registration_disabled',
+    'webhook_destination_created',
+    'webhook_destination_updated',
+    'webhook_destination_deleted',
     'form_copied_out',
     'form_promoted',
     'audit_log_exported',
@@ -109,6 +112,8 @@ export const AUDIT_PARTS = [
     'variables',
     'object_type',
     'reference_path',
+    'url',
+    'previous_secrets',
     'scope',
     'definition'
 ] as const;
@@ -438,8 +443,11 @@ export function describeEntry(entry: AuditEntryDto, { labels, t, formId: fixedFo
         case 'registration_service_created':
         case 'registration_service_updated':
         case 'registration_service_deleted':
+        case 'webhook_destination_created':
+        case 'webhook_destination_updated':
+        case 'webhook_destination_deleted':
             key = entry.event.toUpperCase();
-            if (entry.event === 'registration_service_updated') changedParts(entry, details);
+            if (entry.event === 'registration_service_updated' || entry.event === 'webhook_destination_updated') changedParts(entry, details);
             break;
         case 'oauth_app_connected': {
             key = 'OAUTH_APP_CONNECTED';

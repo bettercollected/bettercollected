@@ -362,7 +362,7 @@ def test_every_field_of_a_stored_entry_is_returned_or_withheld_on_purpose():
         "export_filters",  # the names of an audit export's filters: a record, not a sentence
         # ids of settings and integrations that have no screen of their own
         "connection_id", "domain_id", "directory_id", "directory_group_id",
-        "action_id", "service_id",
+        "action_id", "service_id", "destination_id",
         # the other side of a copy of a form to another workspace: that workspace's
         # ids are no business of this workspace's readers (a Privacy officer need
         # not be a member of the other one)

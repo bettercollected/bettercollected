@@ -17,8 +17,9 @@ ANSWER_OPTIONS_MAX = 1_000
 ANSWER_RESPONSES_MAX = 10_000
 
 # Control (Cc), format (Cf: zero-width and bidirectional marks, the byte order
-# mark, the soft hyphen) and line / paragraph separators (Zl, Zp).
-_FORBIDDEN = frozenset({"Cc", "Cf", "Zl", "Zp"})
+# mark, the soft hyphen), half of a surrogate pair (Cs: no text a database can
+# store) and line / paragraph separators (Zl, Zp).
+_FORBIDDEN = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
 def has_forbidden(value: str) -> bool:

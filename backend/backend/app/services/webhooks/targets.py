@@ -1,5 +1,5 @@
-"""Where a webhook sends and what signs it: the one place that opens a webhook's
-stored address and secrets."""
+"""Where a webhook sends and what signs it: the one place that opens the stored
+address and secrets of a webhook or of a workspace destination."""
 
 from __future__ import annotations
 
@@ -12,7 +12,10 @@ from common.clock import utcnow
 from common.records import RecordId
 from loguru import logger
 
-from backend.app.schemas.webhook import FormWebhookDocument
+from backend.app.schemas.webhook import (
+    FormWebhookDocument,
+    WebhookDestinationDocument,
+)
 from backend.app.services.registration.secrets import SecretUnreadable, unseal
 from backend.app.services.webhooks import signing
 from backend.app.services.webhooks.sealing import unseal_url
@@ -36,17 +39,23 @@ class WebhookTargets:
         self._crypto = crypto
         self._clock = clock
 
-    def of(self, hook: FormWebhookDocument) -> Target:
+    def _target(self, holder: signing.Holder) -> Target:
         return Target(
-            workspace_id=hook.workspace_id,
-            owner_id=str(hook.id),
-            url_sealed=hook.url_sealed,
-            secret_sealed=hook.secret_sealed,
+            workspace_id=holder.workspace_id,
+            owner_id=str(holder.id),
+            url_sealed=holder.url_sealed,
+            secret_sealed=holder.secret_sealed,
             previous=tuple(
                 replaced.sealed
-                for replaced in signing.still_valid(hook, hook.host, self._clock())
+                for replaced in signing.still_valid(holder, holder.host, self._clock())
             ),
         )
+
+    def of(self, hook: FormWebhookDocument) -> Target:
+        return self._target(hook)
+
+    def of_destination(self, destination: WebhookDestinationDocument) -> Target:
+        return self._target(destination)
 
     # ------------------------------------------------- opening what is sealed
 

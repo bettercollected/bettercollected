@@ -205,6 +205,7 @@ from backend.app.services.form_access.cleanup import FormAccessCleanup
 from backend.app.services.form_access.service import FormAccessService
 from backend.app.services.registration.service import RegistrationService
 from backend.app.services.form_drafts.service import FormDraftService
+from backend.app.services.webhooks.destinations import WebhookDestinationService
 from backend.app.services.webhooks.service import WebhookService
 from backend.app.services.response_export.service import ResponseExportService
 from backend.app.services.response_import.service import ResponseImportService
@@ -851,6 +852,18 @@ class AppContainer(containers.DeclarativeContainer):
         crypto=crypto,
         rate_limiter=rate_limiter,
         workspace_repo=workspace_repo,
+    )
+
+    # the addresses (with one signing secret each) that webhooks of a
+    # workspace's forms can share
+    webhook_destination_service: WebhookDestinationService = providers.Singleton(
+        WebhookDestinationService,
+        authorization_service=authorization_service,
+        destination_repo=webhook_destination_repo,
+        workspace_form_repo=workspace_form_repo,
+        crypto=crypto,
+        rate_limiter=rate_limiter,
+        audit_repo=workspace_audit_repo,
     )
 
     # the export of a form's responses (stream or job); encrypts a job's file

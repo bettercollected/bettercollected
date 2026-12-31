@@ -87,6 +87,9 @@ const SAMPLES: Record<(typeof AUDIT_EVENTS)[number], Partial<AuditEntryDto>> = {
     form_registration_enabled: { actorId: 'u_sanne', formId: 'f_join' },
     form_registration_changed: { actorId: 'u_sanne', formId: 'f_join', changed: ['path'] },
     form_registration_disabled: { actorId: 'u_sanne', formId: 'f_join' },
+    webhook_destination_created: { actorId: 'u_sanne' },
+    webhook_destination_updated: { actorId: 'u_sanne', changed: ['url', 'previous_secrets'] },
+    webhook_destination_deleted: { actorId: 'u_sanne' },
     form_copied_out: { actorId: 'u_sanne', formId: 'f_join' },
     form_promoted: { actorId: 'u_sanne', formId: 'f_join', count: 3 },
     report_exported: { actorId: 'u_sanne', formId: 'f_join', exportChannel: 'report', exportFormat: 'csv', count: 4 },
@@ -242,6 +245,8 @@ describe('the sentence table', () => {
         );
         expect(say('nl', entry('form_registration_enabled', { actorId: 'u_sanne', formId: 'f_join' })).text).toBe('Sanne de Vries zette het doorsturen van de inzendingen van Join the volunteers naar een zaaksysteem aan.');
         expect(say('en', entry('registration_service_updated', { actorId: 'u_sanne', changed: ['secret'] })).text).toBe('Sanne de Vries changed a case-system service (changed: secret).');
+        expect(say('en', entry('webhook_destination_updated', { actorId: 'u_sanne', changed: ['url', 'secret'] })).text).toBe('Sanne de Vries changed a webhook destination (changed: address, secret).');
+        expect(say('nl', entry('webhook_destination_updated', { actorId: 'u_sanne', changed: ['previous_secrets'] })).text).toBe('Sanne de Vries wijzigde een webhookbestemming (gewijzigd: oud geheim gestopt).');
         // the id of the AI provider and of a directory never reach the screen
         expect(say('en', entry('ai_consent_changed', { actorId: 'u_sanne', enabled: true, provider: 'openai' })).text).not.toMatch(/openai/i);
     });

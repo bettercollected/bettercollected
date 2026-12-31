@@ -3056,6 +3056,8 @@
       "variables": "variables",
       "object_type": "object type",
       "reference_path": "reference path",
+      "url": "address",
+      "previous_secrets": "old secret stopped",
       "scope": "who can open it",
       "definition": "cards and filters"
     },
@@ -3230,6 +3232,9 @@
       "FORM_REGISTRATION_ENABLED": "{{actor}} turned on sending the submissions of {{form}} to a case system.",
       "FORM_REGISTRATION_CHANGED": "{{actor}} changed how {{form}} sends submissions to a case system.",
       "FORM_REGISTRATION_DISABLED": "{{actor}} turned off sending the submissions of {{form}} to a case system.",
+      "WEBHOOK_DESTINATION_CREATED": "{{actor}} added a webhook destination.",
+      "WEBHOOK_DESTINATION_UPDATED": "{{actor}} changed a webhook destination.",
+      "WEBHOOK_DESTINATION_DELETED": "{{actor}} removed a webhook destination.",
       "TOTP_POLICY_CHANGED": "{{actor}} changed the authenticator-app rule for members.",
       "TOTP_POLICY_CHANGED_ON": "{{actor}} now requires an authenticator app for members.",
       "TOTP_POLICY_CHANGED_OFF": "{{actor}} no longer requires an authenticator app.",
