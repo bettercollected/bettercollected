@@ -180,6 +180,7 @@ function Row({ delivery, language }: { delivery: WebhookDelivery; language: stri
                     {delivery.status === 'retrying' && delivery.nextAttemptAt ? ` ${t('WEBHOOKS.DELIVERIES.NEXT_ATTEMPT', { time: formatDateTime(delivery.nextAttemptAt, language) })}` : ''}
                 </p>
             ) : null}
+            {delivery.previousSecretUsed ? <p className="max-w-[70ch] text-sm leading-relaxed text-black-800">{t('WEBHOOKS.DELIVERIES.PREVIOUS_SECRET')}</p> : null}
         </li>
     );
 }

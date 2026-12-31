@@ -20,13 +20,29 @@ One webhook belongs to one form (at most 5 per form). It has:
 |---|---|
 | Address | https only, port 443 only, no user name or password; a fragment (`#...`) is dropped. Stored and used in its ASCII (IDNA) form. See the SSRF rules below. May carry a query (some receivers put a token there), so the address is **sealed** at rest like the secret (bound to the workspace, the webhook and its purpose). Only the host is kept in clear. The list shows the host only; only the owner-facing detail read (`workspace.manage`) returns the address. The server also opens it to send, to check it again when a webhook is switched on, to compare it with one that is entered, to verify moved built-in actions and to encrypt it again when the key is rotated. Never logged or queued. |
 | Questions | Which questions are sent and the name each gets in the body (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`, unique). Hidden fields can be sent too. File questions cannot (webhooks never carry files); calculated values can; a repeating group is one list. A multiple choice answer is a list of the chosen options' texts. The newer question types are sent too, in the shape the public API answers them in (see [Values](#values)). |
-| Secret | Generated (`whsec_` + 256 random bits), shown **once**, when the webhook is created or its secret rotated, and stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. |
+| Secret | Generated (`whsec_` + 256 random bits), shown **once**, when the webhook is created or its secret rotated, and stored encrypted (the same credential encryption as other secrets, bound to the workspace and the webhook). No other response returns it. See [Replacing a secret](#replacing-a-secret). |
 | Condition | Optional: it runs only when a condition on the answers holds, built in the form's logic conditions and evaluated by the server when the submission is queued (see [email actions](email-actions.md#conditions)). One that does not hold writes a `cancelled` log row (`condition_not_met`) and queues nothing. |
 | On or off | A switched-off webhook sends nothing; a test event may still be sent to it. |
 
 Permissions: configuring, reading the list, rotating the secret and sending a test need `workspace.manage` (owners and admins), because the answers leave
 the system. Reading the delivery log and the change history needs `form.edit` or `audit.read` (editors, admins, owners and the privacy officer, who never reads
 answers).
+
+## Replacing a secret
+
+A receiver that still has the old secret is not cut off. After a webhook's secret is rotated, the one before keeps working for **24 hours**:
+
+- Every delivery is signed with the **new** secret. When the receiver refuses it (a 4xx other than 408 and 429), the same delivery (same id, same body) is sent
+  again at once, signed with the old one.
+- When that is accepted the delivery is `delivered` and the log says so (`previousSecretUsed`): the receiver still has to be given the new secret. When it is
+  refused too, the delivery `failed` with the first answer.
+- What the receiver has to do for this: answer a signature it does not accept with a 4xx such as **401**. One that answers 2xx and drops the delivery is taken
+  at its word, and after a 5xx or no answer the delivery is tried again later as always, first with the new secret.
+- The last three replaced secrets are kept while their 24 hours run, so a new secret that got lost can simply be replaced again. A replaced secret is only used
+  for the host it was used with: at another host it does not count.
+
+**A secret that leaked:** rotate it, give the receiver the new one, then choose "Stop the old secret" (`POST .../stop-old-secrets`). From then on only the
+secret in use counts. Without that the old one stops by itself after the 24 hours; the daily purge then removes it.
 
 ## What is sent
 
@@ -103,7 +119,8 @@ Headers:
 ### Verifying a delivery
 
 Compute the HMAC over the timestamp, a dot and the **exact bytes** received, compare in constant time, and refuse timestamps more than a few minutes old
-(that is what stops a captured request from being replayed).
+(that is what stops a captured request from being replayed). Answer one that does not verify with 401 (or another 4xx): while a secret is being
+[replaced](#replacing-a-secret), that is what makes the old one count.
 
 ```python
 import hashlib, hmac, time
@@ -139,11 +156,13 @@ destination's `Retry-After` when that is longer (capped at one hour).
 |---|---|
 | 2xx | delivered |
 | 408, 429, 5xx, timeout, connection or TLS failure | retried, then `failed` after the last attempt |
-| other 4xx | `failed` at once |
+| other 4xx | `failed` at once; while a [replaced secret](#replacing-a-secret) still counts, only after that was tried too |
 | 3xx | `failed` at once: redirects are never followed |
 | the address no longer passes the guard | `failed` at once (`not_allowed`) |
 
-Timeouts: 5 s to connect, 10 s per read or write, 20 s in all. Every attempt of one delivery uses the same delivery id and the same body. A delivery is
+Timeouts of a request: 5 s to connect, 10 s per read or write, 20 s in all. Every attempt of one delivery uses the same delivery id and the same body, unless the
+questions or the format of the webhook are changed in between. When that happens during an attempt, nothing more is sent in it (`webhook_changed`) and the next one builds
+the new body, so a new address never gets what was chosen for the one before. A delivery is
 bound to the host it was queued for (the one the respondent was shown): if the webhook's address points to another host by the time an attempt runs, the delivery is cancelled (`destination_changed`) and nothing is sent, also for a retry. It is idempotent on its (webhook, response) pair: a repeated hand-off from the submit path never queues it twice, and a queued job is claimed atomically, so two
 workers never send one delivery at the same time. A submission that was erased before the send is never sent (erasure wins over a late delivery). A pending
 delivery whose job was never queued, or whose worker died, is queued again by a sweep every 5 minutes.
@@ -172,11 +191,12 @@ The rules live in `backend/backend/app/services/safe_http.py` (shared with the o
 
 One row per delivery (one per enabled webhook and submission, plus one per test event): ids (workspace, form, webhook, response, delivery), the action type
 (`webhook`), a status (`pending`, `in_progress`, `retrying`, `delivered`, `failed`, `cancelled`), the HTTP status, the number of attempts and timings
-(first and last attempt, the next one, when it finished, how long the last attempt took). **No answer content, no request or response body, no address, no
+(first and last attempt, the next one, when it finished, how long the request took whose answer the row shows), and whether it was accepted only with a [replaced secret](#replacing-a-secret). **No answer content, no request or response body, no address, no
 secret**; an error is one of our codes (`http_4xx`, `http_5xx`, `timeout`, `unreachable`, `tls_error`, `redirect_refused`, `not_allowed`, `invalid_url`,
-`too_large`, `secret_unreadable`, `url_unreadable`, `answers_unreadable`, `disabled`, `destination_changed`, `condition_not_met`, `condition_invalid`, `internal_error`).
+`too_large`, `secret_unreadable`, `url_unreadable`, `answers_unreadable`, `disabled`, `destination_changed`, `webhook_changed`, `condition_not_met`, `condition_invalid`,
+`internal_error`).
 
-Rows are kept **30 days**; a job on the `webhooks` queue deletes older ones daily at 03:41. The rows of a form or workspace that is deleted go with it. The
+Rows are kept **30 days**; a job on the `webhooks` queue deletes older ones daily at 03:41 (and the replaced secrets whose 24 hours are over). The rows of a form or workspace that is deleted go with it. The
 form's settings tab has a "Deliveries" view of the log (English and Dutch) for people who may read it.
 
 Changes to a form's webhooks (created, updated with the **names** of what changed, switched on or off, secret rotated, deleted) are recorded with who and when,
@@ -184,8 +204,8 @@ never with values, addresses or secrets, and shown as "Changes" next to the deli
 
 ## Privacy panel
 
-While the switch is on and a form has an enabled webhook, the respondent's privacy panel (English and Dutch) says that the answers are also sent to the
-destination, by **host name** only, and that deleting a response here does not delete the copy there. The published form carries `webhookDestination:
+While the switch is on and a form has an enabled webhook, the respondent's privacy panel (English and Dutch) says that the answers are also sent to that
+address, by **host name** only, and that deleting a response here does not delete the copy there. The published form carries `webhookDestination:
 {"hosts": [...]}`, derived from the stored webhooks, never from a request.
 
 ## Where it runs, and what it cannot reach
@@ -202,25 +222,29 @@ destination, by **host name** only, and that deleting a response here does not d
 - 5 webhooks per form; 100 questions per webhook; bodies up to 1 MB.
 - Test events: 5 per webhook and 20 per workspace per minute, so one webhook cannot use up the workspace's budget; address checks (create, address edits, switching on, each of which resolves the name): 30 per workspace per minute, so the
   answers "not public" / "does not resolve" cannot be used to probe names in bulk (429 `rate_limited` with `Retry-After`).
-- Rotating a secret has **no grace period**: the old one stops working at once. Deliveries are signed when they are sent, so one that was queued earlier is signed
-  with the new secret. Update the receiving system right after rotating.
+- Deliveries are signed when they are sent, so one that was queued before a secret was replaced is signed with the new one. The extra requests of the 24 hours
+  after that ([Replacing a secret](#replacing-a-secret)) follow a refusal only, never a timeout or a 5xx: one per old secret that still counts, and one with the
+  secret in use when that was replaced while the delivery was under way.
 - The delivery's attempt count is the log row's own, so a job queued afresh (after the switch was off, or by the sweep) never gives a delivery more than 6 attempts.
 - The destination can learn that a submission happened and the mapped answers, nothing else. The creator learns only a status code, a time and one of our
   codes, never a reply: a webhook is not a way to read an internal service.
-- Deliveries are sent by at most `JOBS_CONCURRENCY` (default 4) at a time per worker, each bounded to 20 s.
+- Deliveries are sent by at most `JOBS_CONCURRENCY` (default 4) at a time per worker. Each request is bounded to 20 s. An attempt is one request; while
+  [replaced secrets](#replacing-a-secret) still count and the receiver refuses, it is one more for each, at most 4 in all and none that starts more than 40 s
+  after the first.
 
 ## API (workspace staff, camelCase)
 
 | | |
 |---|---|
 | `GET /workspaces/{ws}/webhooks/status` | `{"enabled": bool}` (any member) |
-| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, questions, `format`, `allQuestions`, state (no secrets, no addresses) |
+| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, questions, `format`, `allQuestions`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
 | `GET .../webhooks/{id}/detail` | one webhook with its address opened (to edit it); `workspace.manage` |
 | `GET .../webhooks/variables` | the form's questions that can be mapped |
 | `POST .../webhooks` | `{url, fields:[{source,key}], condition, enabled}` -> 201 with `secret` (once) |
 | `PATCH .../webhooks/{id}` | `{url?, fields?, condition?, enabled?, format?}` (`condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`) |
 | `DELETE .../webhooks/{id}` | 204 |
-| `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one stops working at once |
+| `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours |
+| `POST .../webhooks/{id}/stop-old-secrets` | ends that at once |
 | `POST .../webhooks/{id}/test` | queues a real, signed delivery of sample data; returns its log row |
 | `GET .../webhooks/deliveries?status=&limit=&offset=` | the delivery log |
 | `GET .../webhooks/audit` | the change history |

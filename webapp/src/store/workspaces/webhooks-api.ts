@@ -43,6 +43,8 @@ export interface Webhook {
     condition?: ActionCondition | null;
     hasSecret: boolean;
     secretSetAt?: string | null;
+    /** Until when a secret it had before still counts. */
+    previousSecretUntil?: string | null;
     createdAt?: string | null;
     updatedAt?: string | null;
 }
@@ -91,6 +93,8 @@ export interface WebhookDelivery {
     lastErrorCode?: string | null;
     lastHttpStatus?: number | null;
     lastDurationMs?: number | null;
+    /** The receiver refused the secret in use and accepted one it replaced. */
+    previousSecretUsed?: boolean;
     firstAttemptAt?: string | null;
     lastAttemptAt?: string | null;
     nextAttemptAt?: string | null;
@@ -160,6 +164,11 @@ export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOO
             query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}/rotate-secret`, method: 'POST' }),
             invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
         }),
+        // From now on only the secret in use counts.
+        stopOldWebhookSecrets: builder.mutation<Webhook, FormKey & { webhookId: string }>({
+            query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}/stop-old-secrets`, method: 'POST' }),
+            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+        }),
         // A real, signed delivery of sample data (owners and admins; 429 after 5 a minute).
         sendWebhookTest: builder.mutation<WebhookDelivery, FormKey & { webhookId: string }>({
             query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}/test`, method: 'POST' }),
@@ -191,6 +200,7 @@ export const {
     useUpdateWebhookMutation,
     useDeleteWebhookMutation,
     useRotateWebhookSecretMutation,
+    useStopOldWebhookSecretsMutation,
     useSendWebhookTestMutation,
     useGetWebhookDeliveriesQuery,
     useGetWebhookAuditQuery

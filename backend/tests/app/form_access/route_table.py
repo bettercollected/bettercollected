@@ -449,6 +449,9 @@ ROUTES: Dict[Tuple[str, str], Route] = {
     ),
     ("DELETE", F + "/webhooks/{webhook_id}"): route(FORM, P.WORKSPACE_MANAGE),
     ("POST", F + "/webhooks/{webhook_id}/rotate-secret"): route(FORM, P.WORKSPACE_MANAGE),
+    ("POST", F + "/webhooks/{webhook_id}/stop-old-secrets"): route(
+        FORM, P.WORKSPACE_MANAGE
+    ),
     ("POST", F + "/webhooks/{webhook_id}/test"): route(FORM, P.WORKSPACE_MANAGE),
     ("GET", F + "/webhooks/deliveries"): route(
         FORM, P.FORM_EDIT, delivery_log=True
@@ -651,6 +654,7 @@ OUTCOMES: Dict[Tuple[str, str], Tuple[int, ...]] = {
     ("PATCH", F + "/webhooks/{webhook_id}"): (200,),
     ("GET", F + "/webhooks/{webhook_id}/detail"): (200,),
     ("POST", F + "/webhooks/{webhook_id}/rotate-secret"): (200,),
+    ("POST", F + "/webhooks/{webhook_id}/stop-old-secrets"): (200,),
     ("POST", F + "/webhooks/{webhook_id}/test"): (200,),
     ("GET", W + "/responders"): (200,),
     ("GET", W + "/stats"): (200,),
@@ -722,6 +726,9 @@ CHECKS = {
     ),
     ("POST", F + "/webhooks/{webhook_id}/rotate-secret"): _data(
         secret=lambda c, r: bool(r.json()["secret"])
+    ),
+    ("POST", F + "/webhooks/{webhook_id}/stop-old-secrets"): _data(
+        id=lambda c, r: r.json()["id"] == _id(c, "webhook")
     ),
     ("GET", F + "/imports"): _data(listed=lambda c, r: _id(c, "import") in r.text),
     ("GET", F + "/imports/{import_id}"): _data(

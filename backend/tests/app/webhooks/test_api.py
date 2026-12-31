@@ -84,7 +84,7 @@ async def test_the_secret_is_generated_shown_once_and_sealed(workspace, lines):
     assert not any(created.secret in line for line in lines)
 
 
-async def test_rotating_shows_a_new_secret_once_and_the_old_one_stops_working(workspace, tls, memory_jobs):
+async def test_after_a_rotation_deliveries_are_signed_with_the_new_secret(workspace, tls, memory_jobs):
     form = await publish(workspace)
     created = await make_webhook(workspace, form)
     rotated = await service().rotate_secret(workspace.id, form.form_id, created.id, testUser)
@@ -252,6 +252,7 @@ async def test_an_id_that_no_database_takes_is_not_there_either(client: AsyncCli
         ("GET", "/detail"),
         ("PATCH", ""),
         ("POST", "/rotate-secret"),
+        ("POST", "/stop-old-secrets"),
         ("POST", "/test"),
         ("DELETE", ""),
     ):

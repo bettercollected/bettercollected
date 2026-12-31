@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import SecretOnce from '@app/components/webhooks/secret-once';
+import { useNewSecrets } from '@app/components/webhooks/use-new-secrets';
 import { useWebhooksEnabled } from '@app/components/webhooks/use-webhooks-enabled';
 import WebhookDeliveries from '@app/components/webhooks/webhook-deliveries';
 import WebhookEditor from '@app/components/webhooks/webhook-editor';
@@ -25,9 +26,10 @@ import {
     useGetWebhooksQuery,
     useRotateWebhookSecretMutation,
     useSendWebhookTestMutation,
+    useStopOldWebhookSecretsMutation,
     useUpdateWebhookMutation
 } from '@app/store/workspaces/webhooks-api';
-import { errorCodeOf, errorKey, sendsEveryQuestionByFormat } from '@app/utils/webhooks';
+import { andForget, errorCodeOf, errorKey, formatDateTime, sendsEveryQuestionByFormat } from '@app/utils/webhooks';
 
 /**
  * The Settings tab's "Webhooks": owners and admins (workspace.manage) send the
@@ -48,20 +50,29 @@ export default function FormWebhooksSection() {
 }
 
 type Editing = { kind: 'add' } | { kind: 'edit'; id: string } | null;
-type Pending = { kind: 'delete' | 'rotate' | 'switch'; id: string } | null;
+type Pending = { kind: keyof typeof CONFIRM; id: string } | null;
+
+/** What each button asks before it does anything, and the button that does it. */
+const CONFIRM = {
+    delete: { text: 'WEBHOOKS.LIST.CONFIRM_DELETE', button: 'WEBHOOKS.LIST.DELETE' },
+    rotate: { text: 'WEBHOOKS.LIST.CONFIRM_ROTATE', button: 'WEBHOOKS.LIST.ROTATE' },
+    stop: { text: 'WEBHOOKS.LIST.CONFIRM_STOP_OLD', button: 'WEBHOOKS.LIST.STOP_OLD' },
+    switch: { text: 'WEBHOOKS.LIST.CONFIRM_SWITCH', button: 'WEBHOOKS.LIST.SWITCH_CONFIRM' }
+} as const;
 
 /** `headless`: inside a card's side sheet, which has the title and intro, and its own deliveries drawer. */
 export function WebhooksSettings({ workspaceId, formId, headless = false }: { workspaceId: string; formId: string; headless?: boolean }) {
-    const { t } = useTranslation('builder');
+    const { t, i18n } = useTranslation('builder');
     const hooks = useGetWebhooksQuery({ workspaceId, formId });
     const variables = useGetWebhookVariablesQuery({ workspaceId, formId });
     const [update] = useUpdateWebhookMutation();
     const [remove] = useDeleteWebhookMutation();
     const [rotate] = useRotateWebhookSecretMutation();
+    const [stopOld] = useStopOldWebhookSecretsMutation();
     const [sendTest] = useSendWebhookTestMutation();
     const [editing, setEditing] = useState<Editing>(null);
     const [pending, setPending] = useState<Pending>(null);
-    const [secret, setSecret] = useState<{ value: string; host: string; rotated: boolean } | null>(null);
+    const secrets = useNewSecrets(hooks.data);
     const [busy, setBusy] = useState<string | null>(null);
     const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 
@@ -97,8 +108,17 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
         setPending(null);
         return run(
             hook.id,
-            () => rotate({ workspaceId, formId, webhookId: hook.id }),
-            (data: WebhookWithSecret) => setSecret({ value: data.secret, host: hook.host, rotated: true })
+            () => andForget(rotate({ workspaceId, formId, webhookId: hook.id })),
+            (data: WebhookWithSecret) => secrets.show(data, data.secret, hook.host, true)
+        );
+    };
+
+    const stopOldSecret = (hook: Webhook) => {
+        setPending(null);
+        return run(
+            hook.id,
+            () => stopOld({ workspaceId, formId, webhookId: hook.id }),
+            () => say(t('WEBHOOKS.LIST.STOPPED_OLD', { host: hook.host }))
         );
     };
 
@@ -116,9 +136,14 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
         return run(
             hook.id,
             () => remove({ workspaceId, formId, webhookId: hook.id }),
-            () => say(t('WEBHOOKS.LIST.DELETED', { host: hook.host }))
+            () => {
+                secrets.hide(hook.id);
+                say(t('WEBHOOKS.LIST.DELETED', { host: hook.host }));
+            }
         );
     };
+
+    const confirmed = { delete: deleteHook, rotate: rotateSecret, stop: stopOldSecret, switch: switchToSigned };
 
     const editingHook = editing?.kind === 'edit' ? list.find((h) => h.id === editing.id) : undefined;
 
@@ -146,7 +171,9 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                     {message?.text ?? ''}
                 </p>
 
-                {secret && <SecretOnce secret={secret.value} host={secret.host} rotated={secret.rotated} onDone={() => setSecret(null)} />}
+                {secrets.shown.map((secret) => (
+                    <SecretOnce key={secret.value} secret={secret.value} name={secret.name} rotated={secret.rotated} onDone={() => secrets.hide(secret.of.id)} />
+                ))}
 
                 {!loading && !failed && (
                     <>
@@ -182,6 +209,7 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                                             {sendsEveryQuestionByFormat(hook.format) || (hook.allQuestions && hook.fields.length === 0) ? t('WEBHOOKS.LIST.QUESTIONS_ALL') : t('WEBHOOKS.LIST.QUESTIONS', { count: hook.fields.length })}
                                                         </span>
                                                         {hook.condition && hook.condition.conditions.length > 0 && <span className="text-xs text-black-600">{t('ACTION_CONDITION.BADGE')}</span>}
+                                                        {hook.previousSecretUntil && <span className="text-xs text-black-700">{t('WEBHOOKS.LIST.OLD_SECRET', { time: formatDateTime(hook.previousSecretUntil, i18n.language) })}</span>}
                                                     </div>
                                                     <div className="flex items-center gap-2">
                                                         <Switch
@@ -227,6 +255,18 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                                             {t('WEBHOOKS.LIST.ROTATE')}
                                                         </Button>
                                                     )}
+                                                    {hook.previousSecretUntil && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="v2Button"
+                                                            size="sm"
+                                                            disabled={busy !== null}
+                                                            onClick={() => setPending({ kind: 'stop', id: hook.id })}
+                                                            aria-label={t('WEBHOOKS.LIST.STOP_OLD_NAMED', { host: hook.host })}
+                                                        >
+                                                            {t('WEBHOOKS.LIST.STOP_OLD')}
+                                                        </Button>
+                                                    )}
                                                     <Button
                                                         type="button"
                                                         variant="dangerGhost"
@@ -241,16 +281,11 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                                 {confirming && (
                                                     <div role="alertdialog" aria-labelledby={`webhook-confirm-${hook.id}`} className="flex flex-col gap-2 rounded-md border border-[#E5B9B9] bg-[#FBEFEF] p-3">
                                                         <p id={`webhook-confirm-${hook.id}`} className="text-sm text-black-900">
-                                                            {t(confirming === 'delete' ? 'WEBHOOKS.LIST.CONFIRM_DELETE' : confirming === 'switch' ? 'WEBHOOKS.LIST.CONFIRM_SWITCH' : 'WEBHOOKS.LIST.CONFIRM_ROTATE', { host: hook.host })}
+                                                            {t(CONFIRM[confirming].text, { host: hook.host })}
                                                         </p>
                                                         <div className="flex flex-wrap gap-2">
-                                                            <Button
-                                                                type="button"
-                                                                size="sm"
-                                                                variant={confirming === 'delete' ? 'danger' : 'primary'}
-                                                                onClick={() => (confirming === 'delete' ? deleteHook(hook) : confirming === 'switch' ? switchToSigned(hook) : rotateSecret(hook))}
-                                                            >
-                                                                {t(confirming === 'delete' ? 'WEBHOOKS.LIST.DELETE' : confirming === 'switch' ? 'WEBHOOKS.LIST.SWITCH_CONFIRM' : 'WEBHOOKS.LIST.ROTATE')}
+                                                            <Button type="button" size="sm" variant={confirming === 'delete' ? 'danger' : 'primary'} onClick={() => confirmed[confirming](hook)}>
+                                                                {t(CONFIRM[confirming].button)}
                                                             </Button>
                                                             <Button type="button" size="sm" variant="v2Button" onClick={() => setPending(null)}>
                                                                 {t('WEBHOOKS.EDITOR.CANCEL')}
@@ -272,7 +307,7 @@ export function WebhooksSettings({ workspaceId, formId, headless = false }: { wo
                                 variables={variables.data ?? []}
                                 onCreated={(created) => {
                                     setEditing(null);
-                                    setSecret({ value: created.secret, host: created.host, rotated: false });
+                                    secrets.show(created, created.secret, created.host, false);
                                 }}
                                 onSaved={() => setEditing(null)}
                                 onCancel={() => setEditing(null)}

@@ -1,20 +1,29 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@app/shadcn/components/ui/button';
 
 /**
- * The signing secret of a webhook, shown once, right after it is created or
- * rotated. It lives only in this component's props: closing the notice drops it,
- * and the server never returns it again.
+ * A signing secret the server generated, shown once, right after it was created
+ * or rotated. It lives only in this component's props: closing the notice drops
+ * it, and the server never returns it again. `name` says whose it is: the host
+ * of the webhook. The notice takes the focus, as it may be far from the button
+ * that asked for it.
  */
-export default function SecretOnce({ secret, host, rotated, onDone }: { secret: string; host: string; rotated?: boolean; onDone: () => void }) {
+export default function SecretOnce({ secret, name, rotated, onDone }: { secret: string; name: string; rotated?: boolean; onDone: () => void }) {
     const { t } = useTranslation('builder');
     const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
     const input = useRef<HTMLInputElement>(null);
+    const heading = useRef<HTMLHeadingElement>(null);
+    // several can be on the page, one for each secret that was not saved yet
+    const id = useId();
+
+    useEffect(() => {
+        heading.current?.focus();
+    }, []);
 
     const copy = async () => {
         try {
@@ -28,18 +37,18 @@ export default function SecretOnce({ secret, host, rotated, onDone }: { secret: 
     };
 
     return (
-        <section className="flex flex-col gap-3 rounded-lg border border-app-primary bg-app-primary-tint p-4" aria-labelledby="webhook-secret-title" data-testid="webhook-secret-once">
-            <h3 id="webhook-secret-title" className="text-sm font-semibold text-black-900">
-                {t(rotated ? 'WEBHOOKS.SECRET.TITLE_ROTATED' : 'WEBHOOKS.SECRET.TITLE', { host })}
+        <section className="flex flex-col gap-3 rounded-lg border border-app-primary bg-app-primary-tint p-4" aria-labelledby={`${id}-title`} data-testid="webhook-secret-once">
+            <h3 id={`${id}-title`} ref={heading} tabIndex={-1} className="text-sm font-semibold break-words text-black-900 outline-hidden">
+                {t(rotated ? 'WEBHOOKS.SECRET.TITLE_ROTATED' : 'WEBHOOKS.SECRET.TITLE', { host: name })}
             </h3>
             <p className="max-w-[62ch] text-sm leading-relaxed text-black-800">{t('WEBHOOKS.SECRET.ONCE')}</p>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <label htmlFor="webhook-secret-value" className="sr-only">
+                <label htmlFor={`${id}-value`} className="sr-only">
                     {t('WEBHOOKS.SECRET.LABEL')}
                 </label>
                 <input
                     ref={input}
-                    id="webhook-secret-value"
+                    id={`${id}-value`}
                     readOnly
                     value={secret}
                     spellCheck={false}

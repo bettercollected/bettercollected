@@ -1,0 +1,72 @@
+"""The signing secret of a webhook, and how it is replaced without cutting off
+its receiver.
+
+For 24 hours after a change both secrets count. A delivery is signed with the
+new one; when the receiver refuses it, the job sends it again signed with the
+one before (``WebhookService._send``), so nothing is lost while the receiver
+is being given the new secret. A secret that leaked is stopped at once by
+emptying ``previous_secrets``.
+
+A replaced secret signs for the host it was used with and for no other: a
+receiver somewhere else never had it.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import secrets as token
+from typing import List, Optional
+
+from backend.app.schemas.webhook import FormWebhookDocument, PreviousSecret
+from backend.app.services.registration.secrets import seal
+
+SECRET_PREFIX = "whsec_"
+# how long a replaced secret still counts
+OVERLAP = dt.timedelta(hours=24)
+# how many are kept: more than one, so replacing a secret that was lost before
+# the receiver had it does not cut the receiver off
+MAX_PREVIOUS = 3
+
+
+def new_secret() -> str:
+    return SECRET_PREFIX + token.token_urlsafe(32)
+
+
+def retire(holder: FormWebhookDocument, now: dt.datetime) -> None:
+    """Take the secret in use out of use: it still counts for ``OVERLAP``."""
+    kept = [p for p in holder.previous_secrets if p.until > now]
+    if holder.secret_sealed:
+        kept.insert(
+            0,
+            PreviousSecret(
+                sealed=holder.secret_sealed, host=holder.host, until=now + OVERLAP
+            ),
+        )
+    holder.previous_secrets = kept[:MAX_PREVIOUS]
+    holder.secret_sealed = None
+    holder.secret_set_at = None
+
+
+def replace(
+    holder: FormWebhookDocument, crypto, secret: str, now: dt.datetime
+) -> None:
+    """Give it ``secret``; the one it had still counts for ``OVERLAP``. When the
+    address changes too, call this first: the old secret belongs to the old one."""
+    retire(holder, now)
+    holder.secret_sealed = seal(crypto, holder.workspace_id, holder.id, secret)
+    holder.secret_set_at = now
+
+
+def still_valid(
+    holder: FormWebhookDocument, host: str, now: dt.datetime
+) -> List[PreviousSecret]:
+    """Its replaced secrets that still sign for ``host``, newest first."""
+    return [p for p in holder.previous_secrets if p.until > now and p.host == host]
+
+
+def valid_until(
+    holder: FormWebhookDocument, host: str, now: dt.datetime
+) -> Optional[dt.datetime]:
+    """Until when a replaced secret still counts, None when only the one in use
+    does."""
+    return max((p.until for p in still_valid(holder, host, now)), default=None)

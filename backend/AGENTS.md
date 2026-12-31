@@ -1117,13 +1117,15 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
 `docs/webhooks.md`. Rules to keep:
 
 - Code in `services/webhooks/` (`guard.py` address rules, `sender.py` the signed POST, `payload.py` body and signature,
-  `retry.py` the schedule, `service.py` the logic, `targets.py` where a webhook sends and what signs it, `checks.py` the
-  check of an address and how a request is refused), tables `form_webhooks`, `action_logs`,
+  `retry.py` the schedule, `service.py` the logic, `targets.py` where a webhook sends and what signs it, `signing.py` the
+  secret, `checks.py` the check of an address and how a request is refused), tables `form_webhooks`, `action_logs`,
   `webhook_audit_entries` (revision 0024), router `controllers/webhooks_router.py`. No creator code: it runs in the backend
   jobs worker on the **`webhooks` queue** (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the
   actions executor. `bc_jobs_exec` must stay unable to see or queue it (`jobs/schema.py`, the RLS test in
   `tests/app/jobs/test_executor_role.py`): any new queue is invisible to it by default, keep it that way.
 - Open the address or the secret of a stored webhook through `WebhookTargets` only (`targets.py`).
+- A secret is replaced through `signing.replace` only: the one before then counts for 24 hours, for the host it was
+  used with, and `_send` tries it after a refusal (never after a timeout or a 5xx).
 - Write a stored webhook with the repository's `change(apply)`: it holds the row's lock, so an edit cannot undo a rotation or
   bring a deleted row back. The one exception is `migrate_builtins apply`, which writes the rows it derives from the old
   actions as a whole.
@@ -1138,9 +1140,11 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
 - Outbound calls go through `registration/client.py` (`safe_http.py` rules): never a second HTTP path, never an
   http/private allowance. The guard runs when an address is saved, when a webhook is switched on and at every
   connection. Webhooks carry no files.
+- A table with sealed values belongs in the auth key rotation (`admin/tasks/impl/authkeys_core.py`, its catalogue and
+  `postgres/ensure-admin-roles.sh`), the old secrets (`previous_secrets`) included.
 - Tests: `tests/app/webhooks/` (SSRF matrix `test_guard.py`, delivery, retries, rebinding and erasure
-  `test_delivery.py`, secrets, audit, log, purge, privacy `test_api.py`, roles `test_permissions.py`, changes made
-  at the same time `test_secrets.py`).
+  `test_delivery.py`, secrets, audit, log, purge, privacy `test_api.py`, roles `test_permissions.py`, replacing a secret
+  `test_secrets.py`).
 
 ## Form versions page (list, compare, restore)
 

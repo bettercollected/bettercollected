@@ -69,6 +69,8 @@ CASES = [
     Case("test.other", "POST", F + "/webhooks/{other_hook}/test", MANAGE, ok=404),
     Case("list.other_form", "GET", W + "/forms/{other_form}/webhooks", MANAGE, ok=404),
     Case("deliveries.other_form", "GET", W + "/forms/{other_form}/webhooks/deliveries", STAFF, ok=404),
+    Case("stop", "POST", F + "/webhooks/{hook}/stop-old-secrets", MANAGE),
+    Case("stop.other", "POST", F + "/webhooks/{other_hook}/stop-old-secrets", MANAGE, ok=404),
 ]
 
 

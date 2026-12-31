@@ -163,6 +163,14 @@ class Seeded:
         self.ids: dict = {}
 
 
+def replaced(crypto: Crypto, owner: str, secret: str) -> dict:
+    return {
+        "sealed": registration_secrets.seal(crypto, WS, owner, secret),
+        "host": "hook.example",
+        "until": "2126-01-01T00:00:00+00:00",
+    }
+
+
 async def seed(key: str = OLD_F) -> Seeded:
     crypto = Crypto(key)
     seeded = Seeded()
@@ -204,6 +212,8 @@ async def seed(key: str = OLD_F) -> Seeded:
         form_id=FORM,
         url_sealed=webhook_sealing.seal_url(crypto, WS, HOOK, "https://hook.example/h?k=1"),
         secret_sealed=registration_secrets.seal(crypto, WS, HOOK, "hook-secret-1"),
+        # one it replaced, which still counts for a day
+        previous_secrets=[replaced(crypto, HOOK, "hook-secret-0")],
     )
     seeded.ids["user_totp_factors"] = await insert(
         "user_totp_factors",
@@ -234,6 +244,10 @@ def check_round_trip(docs: dict, crypto: Crypto) -> None:
     hook = docs["form_webhooks"]
     assert webhook_sealing.unseal_url(crypto, WS, HOOK, hook["url_sealed"]) == "https://hook.example/h?k=1"
     assert registration_secrets.unseal(crypto, WS, HOOK, hook["secret_sealed"]) == "hook-secret-1"
+    # so does the secret it replaced
+    (kept,) = hook["previous_secrets"]
+    assert registration_secrets.unseal(crypto, WS, HOOK, kept["sealed"]) == "hook-secret-0"
+    assert kept["host"] == "hook.example" and kept["until"].startswith("2126")
     # the authenticator-app secret still opens through its bound envelope
     assert (
         totp_sealing.unseal_secret(crypto, USER, FACTOR, docs["user_totp_factors"]["secret_sealed"])
@@ -409,7 +423,7 @@ async def test_the_whole_aes_rotation_moves_every_value_and_the_old_key_is_not_n
     params = {"which": "aes", "primary_id": new_id, "external_consumers_updated": True}
     _, counted = await flow.run("authkeys.reencrypt", params, dry_run=True)
     assert counted["state"] == "succeeded", counted
-    assert counted["result"]["values_stale"] == 11  # 2+2 form secrets, 1+1 actions, 1 directory, 1 service, 2 webhook, 1 authenticator app
+    assert counted["result"]["values_stale"] == 12  # 2+2 form secrets, 1+1 actions, 1 directory, 1 service, 3 webhook, 1 authenticator app
     assert await all_docs(seeded) == before
     _, run = await flow.both("authkeys.reencrypt", params)
     assert run["state"] == "succeeded", run
@@ -514,13 +528,13 @@ async def test_the_dry_run_reports_what_will_move(world, flow):
     )
     result = meta.ScanResult.model_validate(counted["result"])
     # forms and versions: 2 sealed + 1 empty each; actions 1; workspace actions 1; scim 1;
-    # registration 1; webhooks 2; authenticator-app factors 1
+    # registration 1; webhooks 3; authenticator-app factors 1
     assert (result.forms.values, result.forms.values_stale, result.forms.values_plain) == (2, 2, 1)
     assert result.form_versions.values_stale == 2 and result.actions.values_stale == 1
     assert result.workspace_actions.values_stale == 1 and result.scim_directories.values_stale == 1
-    assert result.registration_services.values_stale == 1 and result.form_webhooks.values_stale == 2
+    assert result.registration_services.values_stale == 1 and result.form_webhooks.values_stale == 3
     assert result.user_totp_factors.values_stale == 1
-    assert result.values_stale == 11 and result.values_unopenable == 0
+    assert result.values_stale == 12 and result.values_unopenable == 0
 
 
 # --------------------------------------------------- the signing secret, whole

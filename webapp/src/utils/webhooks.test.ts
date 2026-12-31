@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import enBuilder from '../../public/locales/en/builder.json';
 import nlBuilder from '../../public/locales/nl/builder.json';
-import { DELIVERY_ERROR_CODES, ERROR_CODES, defaultKeyOf, deliveryErrorKey, errorCodeOf, errorField, errorKey, formatDuration, isValidKey, urlProblem } from './webhooks';
+import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, errorCodeOf, errorField, errorKey, formatDuration, isValidKey, urlProblem } from './webhooks';
 
 describe('urlProblem', () => {
     it.each([
@@ -57,6 +57,18 @@ describe('names, codes and keys', () => {
         for (const code of ['invalid_url', 'not_https', 'not_allowed', 'unreachable']) expect(errorField(code)).toBe('url');
         for (const code of ['invalid_key', 'file_not_sent', 'unknown_variable']) expect(errorField(code)).toBe('fields');
         expect(errorField('webhooks_off')).toBeNull();
+    });
+
+    it('takes the answer of a request out of the query cache once it is there, refused or not', async () => {
+        for (const answer of [{ data: { secret: 'whsec_x' } }, { error: { status: 409 } }]) {
+            const reset = vi.fn();
+            let give!: (value: typeof answer) => void;
+            const answered = andForget(Object.assign(new Promise<typeof answer>((resolve) => (give = resolve)), { reset }));
+            expect(reset).not.toHaveBeenCalled();
+            give(answer);
+            expect(await answered).toBe(answer);
+            expect(reset).toHaveBeenCalledTimes(1);
+        }
     });
 
     it('has a sentence in English and Dutch for every code, and a fallback', () => {

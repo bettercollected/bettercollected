@@ -13,7 +13,8 @@ target                   table                                      path in ``do
 ``scim_directories``     ``app.scim_directories``                   ``webhook_secret``
 ``registration_services````app.registration_services``              ``secret_sealed``
 ``form_webhooks``        ``app.form_webhooks``                      ``url_sealed``,
-                                                                    ``secret_sealed``
+                                                                    ``secret_sealed``,
+                                                                    ``previous_secrets[].sealed``
 ``user_totp_factors``    ``app.user_totp_factors``                  ``secret_sealed``
 =======================  =========================================  ==========================
 
@@ -107,6 +108,19 @@ def _fields(*names: str) -> Callable[[Dict[str, Any]], List[Tuple[Path, str]]]:
     return values
 
 
+def _signing_values(doc: Dict[str, Any]) -> List[Tuple[Path, str]]:
+    """A form's webhook: its address, its signing secret, and
+    ``previous_secrets``: [{sealed, host, until}], the ones it replaced that
+    still count for a day."""
+    found = _fields("url_sealed", "secret_sealed")(doc)
+    items = doc.get("previous_secrets")
+    for index, item in enumerate(items if isinstance(items, list) else []):
+        value = item.get("sealed") if isinstance(item, dict) else None
+        if isinstance(value, str) and value:
+            found.append((("previous_secrets", index, "sealed"), value))
+    return found
+
+
 _HAS_SECRETS = "jsonb_typeof(doc -> 'secrets') IN ('object', 'array')"
 TARGETS: Dict[str, Target] = {
     t.name: t
@@ -126,7 +140,7 @@ TARGETS: Dict[str, Target] = {
         Target(
             "form_webhooks", "app", "form_webhooks",
             "(doc ->> 'url_sealed' IS NOT NULL OR doc ->> 'secret_sealed' IS NOT NULL)",
-            _fields("url_sealed", "secret_sealed"),
+            _signing_values,
         ),
         # the shared secret of an account's authenticator app: its envelope binds
         # it to the account and the factor, which a re-encryption keeps

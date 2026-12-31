@@ -8,6 +8,7 @@ from sqlalchemy import delete
 
 from backend.app.container import container
 from backend.app.exceptions import HTTPException
+from backend.app.services.webhooks import payload
 from backend.app.services.webhooks.service import FieldDto, WebhookCreateDto
 from tests.app.controllers.data import testUser
 
@@ -48,6 +49,23 @@ async def refused(awaitable) -> HTTPException:
     with pytest.raises(HTTPException) as raised:
         await awaitable
     return raised.value
+
+
+def signed_with(request, *secrets) -> bool:
+    """Whether one of ``secrets`` made the signature of a request received."""
+    stamp = int(request.headers["x-bettercollected-timestamp"])
+    signature = request.headers["x-bettercollected-signature"]
+    return any(payload.verify(s, stamp, request.body, signature) for s in secrets)
+
+
+def knows(*secrets):
+    """A receiver (``tls.handler``) that takes only what one of ``secrets``
+    signed."""
+
+    def answer(request):
+        return (200, {}, b"ok") if signed_with(request, *secrets) else (401, {}, b"no")
+
+    return answer
 
 
 async def logs_of(form=None):

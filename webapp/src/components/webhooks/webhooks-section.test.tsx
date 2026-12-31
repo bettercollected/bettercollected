@@ -33,6 +33,8 @@ const updateMock = vi.fn();
 const deleteMock = vi.fn();
 const rotateMock = vi.fn();
 const testMock = vi.fn();
+const stopOldMock = vi.fn();
+const resetMock = vi.fn();
 vi.mock('@app/store/workspaces/webhooks-api', async (importOriginal) => {
     const actual: any = await importOriginal();
     return {
@@ -46,6 +48,7 @@ vi.mock('@app/store/workspaces/webhooks-api', async (importOriginal) => {
         },
         useGetWebhookDeliveriesQuery: () => ({ data: { items: [], total: 0 }, isLoading: false, isError: false }),
         useGetWebhookAuditQuery: () => ({ data: undefined, isError: false }),
+        useStopOldWebhookSecretsMutation: () => [stopOldMock, { isLoading: false }],
         useCreateWebhookMutation: () => [createMock, { isLoading: false }],
         useUpdateWebhookMutation: () => [updateMock, { isLoading: false }],
         useDeleteWebhookMutation: () => [deleteMock, { isLoading: false }],
@@ -73,8 +76,10 @@ const variables: WebhookVariable[] = [
     { source: 'age', label: 'Age', type: 'number', supported: true },
     { source: 'upload', label: 'Document', type: 'file_upload', supported: false, reason: 'file_not_sent' }
 ];
-const ok = (data: any) => Promise.resolve({ data });
-const fail = (status: number, code?: string) => Promise.resolve({ error: { status, data: code ? { code } : undefined } });
+// what a mutation's trigger returns: the answer, and a way to take it out of the query cache
+const answer = (value: any) => Object.assign(Promise.resolve(value), { reset: resetMock });
+const ok = (data: any) => answer({ data });
+const fail = (status: number, code?: string) => answer({ error: { status, data: code ? { code } : undefined } });
 
 const addWebhook = async (url = 'https://hooks.example.org/in') => {
     fireEvent.click(screen.getByTestId('webhook-add'));
@@ -90,10 +95,11 @@ beforeEach(() => {
     detailState.data = { ...hook(), url: 'https://hooks.example.org/in?key=tok-1' };
     detailState.isError = false;
     detailState.isLoading = false;
+    detailState.error = undefined;
     detailCalls.length = 0;
     variablesState.data = variables;
     permissions = new Set([WorkspacePermission.WORKSPACE_MANAGE, WorkspacePermission.FORM_EDIT]);
-    [createMock, updateMock, deleteMock, rotateMock, testMock].forEach((m) => m.mockReset());
+    [createMock, updateMock, deleteMock, rotateMock, testMock, stopOldMock, resetMock].forEach((m) => m.mockReset());
 });
 afterEach(async () => {
     await i18n.changeLanguage('en');
@@ -183,6 +189,7 @@ describe('adding a webhook', () => {
         const notice = await screen.findByTestId('webhook-secret-once');
         expect(within(notice).getByLabelText('Signing secret')).toHaveValue('whsec_abcdef');
         expect(notice).toHaveTextContent('shown only once');
+        expect(within(notice).getByRole('heading', { name: 'Signing secret for hooks.example.org' })).toHaveFocus();
         expect(screen.queryByTestId('webhook-editor')).not.toBeInTheDocument();
         fireEvent.click(within(notice).getByRole('button', { name: 'I have saved the secret' }));
         expect(screen.queryByTestId('webhook-secret-once')).not.toBeInTheDocument();
@@ -278,11 +285,72 @@ describe('the list', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Rotate the secret of the webhook for hooks.example.org' }));
         expect(rotateMock).not.toHaveBeenCalled();
         const confirm = screen.getByRole('alertdialog');
-        expect(confirm).toHaveTextContent('The old secret stops working at once');
+        expect(confirm).toHaveTextContent('The old secret keeps working for 24 hours');
         fireEvent.click(within(confirm).getByRole('button', { name: 'Rotate secret' }));
         await waitFor(() => expect(rotateMock).toHaveBeenCalledWith({ workspaceId: 'ws1', formId: 'f1', webhookId: 'w1' }));
         expect(within(await screen.findByTestId('webhook-secret-once')).getByLabelText('Signing secret')).toHaveValue('whsec_newnew');
+        // it is in this notice and no longer in the query cache
+        expect(resetMock).toHaveBeenCalled();
         expect(screen.getByRole('heading', { name: 'New signing secret for hooks.example.org' })).toBeInTheDocument();
+    });
+
+    it('keeps each new secret on the page until it is saved, also when another one follows', async () => {
+        const rotate = async (host: string, value: string) => {
+            rotateMock.mockReturnValue(ok({ ...hooksState.data!.find((h) => h.host === host)!, secret: value }));
+            fireEvent.click(screen.getByRole('button', { name: `Rotate the secret of the webhook for ${host}` }));
+            fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate secret' }));
+            await waitFor(() => expect(screen.getAllByLabelText('Signing secret')[0]).toHaveValue(value));
+        };
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        await rotate('hooks.example.org', 'whsec_one');
+        await rotate('crm.example.com', 'whsec_two');
+        const secrets = () => screen.queryAllByLabelText('Signing secret').map((field) => (field as HTMLInputElement).value);
+        expect(secrets()).toEqual(['whsec_two', 'whsec_one']);
+        expect(screen.getByRole('region', { name: 'New signing secret for hooks.example.org' })).toHaveTextContent('shown only once');
+        // one that is replaced again is of no use any more
+        await rotate('hooks.example.org', 'whsec_three');
+        expect(secrets()).toEqual(['whsec_three', 'whsec_two']);
+        fireEvent.click(within(screen.getByRole('region', { name: 'New signing secret for crm.example.com' })).getByRole('button', { name: 'I have saved the secret' }));
+        expect(secrets()).toEqual(['whsec_three']);
+    });
+
+    it('takes a new secret away once another one signs, as copying it would be a mistake then', async () => {
+        const at = (updatedAt: string, secretSetAt: string) => hook({ updatedAt: `2026-12-31T${updatedAt}+00:00`, secretSetAt: `2026-12-31T${secretSetAt}+00:00` });
+        hooksState.data = [at('08:00:00.123', '08:00:00.123')];
+        rotateMock.mockReturnValue(ok({ ...at('10:00:00.123987', '10:00:00.123456'), secret: 'whsec_newnew' }));
+        const { rerender } = render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        const read = (data: Webhook[]) => {
+            hooksState.data = data;
+            rerender(<WebhooksSettings workspaceId="ws1" formId="f1" />);
+        };
+        const notice = () => screen.queryByTestId('webhook-secret-once');
+        fireEvent.click(screen.getByRole('button', { name: 'Rotate the secret of the webhook for hooks.example.org' }));
+        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate secret' }));
+        // the list is older than the secret for a moment, and then has the same dates without the last digits
+        expect(await screen.findByTestId('webhook-secret-once')).toBeInTheDocument();
+        read([at('10:00:00.123', '10:00:00.123')]);
+        expect(notice()).toBeInTheDocument();
+        // any other change is none of its business
+        read([at('10:05:00.000', '10:00:00.123')]);
+        expect(notice()).toBeInTheDocument();
+        read([at('10:06:00.000', '10:06:00.000')]);
+        expect(notice()).not.toBeInTheDocument();
+        // it is gone for good, also from memory
+        read([at('10:00:00.123', '10:00:00.123')]);
+        expect(notice()).not.toBeInTheDocument();
+    });
+
+    it('takes a new secret away with the webhook that is deleted', async () => {
+        rotateMock.mockReturnValue(ok({ ...hook(), secret: 'whsec_newnew' }));
+        deleteMock.mockReturnValue(ok(undefined));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Rotate the secret of the webhook for hooks.example.org' }));
+        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate secret' }));
+        await screen.findByTestId('webhook-secret-once');
+        fireEvent.click(screen.getByRole('button', { name: 'Delete the webhook for hooks.example.org' }));
+        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+        await screen.findByText('The webhook for hooks.example.org was deleted.');
+        expect(screen.queryByTestId('webhook-secret-once')).not.toBeInTheDocument();
     });
 
     it('asks before deleting, and can be cancelled', async () => {
@@ -551,6 +619,36 @@ describe('webhooks that came from built-in actions', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for old.example.org' }));
         expect(await axeViolations(document.body)).toEqual([]);
         await i18n.changeLanguage('nl');
+        expect(await axeViolations(document.body)).toEqual([]);
+    });
+});
+
+describe('an old secret that still works', () => {
+    beforeEach(() => {
+        hooksState.data = [hook({ previousSecretUntil: '2026-12-31T10:15:00Z' }), hook({ id: 'w2', host: 'crm.example.com' })];
+    });
+
+    it('is shown with its end, and stopped only after asking', async () => {
+        stopOldMock.mockReturnValue(ok(hook()));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        expect(screen.getByTestId('webhook-w1')).toHaveTextContent(/The old secret still works until .*2026.*\./);
+        expect(screen.getByTestId('webhook-w2')).not.toHaveTextContent('old secret');
+        expect(screen.getAllByRole('button', { name: /Stop the old secret/ })).toHaveLength(1);
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the old secret of the webhook for hooks.example.org' }));
+        expect(stopOldMock).not.toHaveBeenCalled();
+        const confirm = screen.getByRole('alertdialog');
+        expect(confirm).toHaveTextContent('Do this once your system uses the new one');
+        fireEvent.click(within(confirm).getByRole('button', { name: 'Stop the old secret' }));
+        await waitFor(() => expect(stopOldMock).toHaveBeenCalledWith({ workspaceId: 'ws1', formId: 'f1', webhookId: 'w1' }));
+        expect(await screen.findByText('The old secret for hooks.example.org no longer works.')).toBeInTheDocument();
+    });
+
+    it('has no accessibility violations, in English and Dutch', async () => {
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the old secret of the webhook for hooks.example.org' }));
+        expect(await axeViolations(document.body)).toEqual([]);
+        await i18n.changeLanguage('nl');
+        expect(screen.getByRole('alertdialog')).toHaveTextContent('Het oude geheim voor hooks.example.org nu stoppen?');
         expect(await axeViolations(document.body)).toEqual([]);
     });
 });

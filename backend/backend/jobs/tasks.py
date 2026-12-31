@@ -442,7 +442,8 @@ async def webhooks_redefer(timestamp: int) -> str:
 )
 async def purge_action_logs(timestamp: int) -> str:
     """Daily: delete the action log rows (ids, statuses and timings of each
-    webhook delivery) older than 30 days. Counts only."""
+    webhook delivery) older than 30 days, and the replaced signing secrets of
+    webhooks whose 24 hours are over. Counts only."""
     deleted = await _container().webhook_service().purge_expired()
     return f"{deleted} deleted"
 

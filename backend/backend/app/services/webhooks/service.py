@@ -25,10 +25,9 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import re
-import secrets as token
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Tuple, Union
 
 from common.clock import utcnow
 from common.models.user import User
@@ -51,8 +50,8 @@ from backend.app.services import action_conditions
 from backend.app.services.builtin_actions.mapping import all_questions_mapping
 from backend.app.services.registration import body as body_builder
 from backend.app.services.registration import client
-from backend.app.services.registration.secrets import SecretUnreadable, seal
-from backend.app.services.webhooks import formats, guard, payload, sender
+from backend.app.services.registration.secrets import SecretUnreadable
+from backend.app.services.webhooks import formats, guard, payload, sender, signing
 from backend.app.services.webhooks.checks import checked_url
 from backend.app.services.webhooks.checks import not_found as _not_found
 from backend.app.services.webhooks.checks import rate_limit
@@ -75,12 +74,17 @@ STUCK_AFTER = dt.timedelta(minutes=30)
 SWEEP_BATCH = 200
 MAX_WEBHOOKS_PER_FORM = 5
 MAX_FIELDS = 100
+# how often one attempt may send: with the secret in use, and after a refusal with
+# those the webhook had before
+MAX_REQUESTS = 1 + signing.MAX_PREVIOUS
+# and how long it goes on after refusals: a receiver that takes its time to
+# refuse must not hold one of the worker's few slots with every one of them
+SEND_AGAIN_WITHIN = dt.timedelta(seconds=40)
 TEST_SCOPE = "webhook_test"
 TEST_PER_WINDOW = 5  # per webhook
 TEST_WORKSPACE_PER_WINDOW = 20  # all webhooks of a workspace together
 TEST_WINDOW_SECONDS = 60
 _OPEN_STATES = (LogStatus.PENDING, LogStatus.RETRYING)
-SECRET_PREFIX = "whsec_"
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,8 @@ class WebhookDto(_CamelModel):
     # the secret itself is returned once, by create and rotate, never here
     has_secret: bool
     secret_set_at: Optional[dt.datetime] = None
+    # until when a secret it had before still counts
+    previous_secret_until: Optional[dt.datetime] = None
     created_at: Optional[dt.datetime] = None
     updated_at: Optional[dt.datetime] = None
 
@@ -172,6 +178,9 @@ class DeliveryDto(_CamelModel):
     last_error_code: Optional[str] = None
     last_http_status: Optional[int] = None
     last_duration_ms: Optional[int] = None
+    # delivered, but only signed with a secret that was replaced: the receiver
+    # still has to be given the new one
+    previous_secret_used: bool = False
     first_attempt_at: Optional[dt.datetime] = None
     last_attempt_at: Optional[dt.datetime] = None
     next_attempt_at: Optional[dt.datetime] = None
@@ -198,7 +207,7 @@ class StatusDto(_CamelModel):
     enabled: bool
 
 
-def _webhook_dto(document: FormWebhookDocument) -> WebhookDto:
+def _webhook_dto(document: FormWebhookDocument, now: dt.datetime) -> WebhookDto:
     return WebhookDto(
         id=str(document.id),
         host=document.host,
@@ -209,6 +218,7 @@ def _webhook_dto(document: FormWebhookDocument) -> WebhookDto:
         all_questions=document.all_questions,
         has_secret=bool(document.secret_sealed),
         secret_set_at=document.secret_set_at,
+        previous_secret_until=signing.valid_until(document, document.host, now),
         created_at=document.created_at,
         updated_at=document.updated_at,
     )
@@ -229,12 +239,23 @@ def _delivery_dto(
         last_error_code=document.last_error_code,
         last_http_status=document.last_http_status,
         last_duration_ms=document.last_duration_ms,
+        previous_secret_used=document.previous_secret_used,
         first_attempt_at=document.first_attempt_at,
         last_attempt_at=document.last_attempt_at,
         next_attempt_at=document.next_attempt_at,
         finished_at=document.finished_at,
         created_at=document.created_at,
     )
+
+
+def _content(hook: FormWebhookDocument) -> tuple:
+    """What a webhook's body is built from, next to the submission."""
+    return hook.format, hook.all_questions, hook.fields
+
+
+def _refusal(failed: client.SendFailed) -> bool:
+    """The receiver answered and does not want it (a 4xx, not 408 or 429)."""
+    return failed.code == "http_4xx" and failed.permanent
 
 
 async def _defer_job(log_id: str) -> None:
@@ -251,10 +272,6 @@ async def _defer_job(log_id: str) -> None:
         ).defer_async(log_id=log_id)
     except AlreadyEnqueued:
         pass
-
-
-def new_secret() -> str:
-    return SECRET_PREFIX + token.token_urlsafe(32)
 
 
 class WebhookService:
@@ -277,7 +294,7 @@ class WebhookService:
         self._authorization = authorization_service
         self._webhooks = webhook_repo
         # what a webhook sends to and signs with is opened there, nowhere else
-        self._targets = WebhookTargets(crypto)
+        self._targets = WebhookTargets(crypto, lambda: self._clock())
         self._logs = log_repo
         self._audit = audit_repo
         self._workspace_forms = workspace_form_repo
@@ -353,8 +370,9 @@ class WebhookService:
         self, workspace_id: RecordId, form_id: str, user: User
     ) -> List[WebhookDto]:
         await self._manage(user, workspace_id, form_id)
+        now = self._clock()
         return [
-            _webhook_dto(d)
+            _webhook_dto(d, now)
             for d in await self._webhooks.list_for_form(workspace_id, form_id)
         ]
 
@@ -376,7 +394,8 @@ class WebhookService:
         await self._manage(user, workspace_id, form_id)
         document = await self._webhook_of(workspace_id, form_id, webhook_id)
         return WebhookDetailDto(
-            **_webhook_dto(document).model_dump(), url=self._open_url(document)
+            **_webhook_dto(document, self._clock()).model_dump(),
+            url=self._open_url(document),
         )
 
     async def _checked_fields(self, form, items: List[FieldDto]) -> List[WebhookField]:
@@ -478,7 +497,6 @@ class WebhookService:
         form = await self._form_for_variables(form_id)
         fields = await self._checked_fields(form, request.fields)
         condition = action_conditions.checked_condition(form, request.condition)
-        secret = new_secret()
         document = FormWebhookDocument(
             workspace_id=workspace_id,
             form_id=str(form_id),
@@ -492,11 +510,13 @@ class WebhookService:
         )
         document.ensure_id()
         document.url_sealed = seal_url(self._crypto, workspace_id, document.id, url)
-        document.secret_sealed = seal(self._crypto, workspace_id, document.id, secret)
-        document.secret_set_at = self._clock()
+        secret, now = signing.new_secret(), self._clock()
+        signing.replace(document, self._crypto, secret, now)
         document = await self._webhooks.save(document)
         await self._record(document, "created", user)
-        return WebhookCreatedDto(**_webhook_dto(document).model_dump(), secret=secret)
+        return WebhookCreatedDto(
+            **_webhook_dto(document, now).model_dump(), secret=secret
+        )
 
     async def _webhook_of(self, workspace_id, form_id, webhook_id) -> FormWebhookDocument:
         document = await self._webhooks.get(workspace_id, form_id, webhook_id)
@@ -587,8 +607,9 @@ class WebhookService:
         if request.enabled is not None and request.enabled != document.enabled:
             values["enabled"] = request.enabled
             changed.append("enabled")
+        now = self._clock()
         if not changed:
-            return _webhook_dto(document)
+            return _webhook_dto(document, now)
 
         def apply(stored: FormWebhookDocument) -> None:
             if address is not None:
@@ -605,13 +626,15 @@ class WebhookService:
             )
         else:
             await self._record(document, "updated", user, changed)
-        return _webhook_dto(document)
+        return _webhook_dto(document, now)
 
     async def rotate_secret(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
     ) -> WebhookCreatedDto:
+        """A new secret, shown once. The one before still counts for a while
+        (``signing.OVERLAP``); ``stop_old_secrets`` ends that."""
         await self._manage(user, workspace_id, form_id)
-        secret, now = new_secret(), self._clock()
+        secret, now = signing.new_secret(), self._clock()
 
         def apply(stored: FormWebhookDocument) -> None:
             if stored.format not in formats.SIGNED:
@@ -620,13 +643,30 @@ class WebhookService:
                     "format_not_signed",
                     "A Slack or Discord webhook has no signing secret.",
                 )
-            stored.secret_sealed = seal(self._crypto, workspace_id, stored.id, secret)
-            stored.secret_set_at = now
+            signing.replace(stored, self._crypto, secret, now)
             stored.updated_by = str(user.id)
 
         document = await self._change(workspace_id, form_id, webhook_id, apply)
         await self._record(document, "secret_rotated", user)
-        return WebhookCreatedDto(**_webhook_dto(document).model_dump(), secret=secret)
+        return WebhookCreatedDto(
+            **_webhook_dto(document, now).model_dump(), secret=secret
+        )
+
+    async def stop_old_secrets(
+        self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
+    ) -> WebhookDto:
+        """From now on only the secret in use counts."""
+        await self._manage(user, workspace_id, form_id)
+        document = await self._webhook_of(workspace_id, form_id, webhook_id)
+        if document.previous_secrets:
+
+            def apply(stored: FormWebhookDocument) -> None:
+                stored.previous_secrets = []
+                stored.updated_by = str(user.id)
+
+            document = await self._change(workspace_id, form_id, webhook_id, apply)
+            await self._record(document, "updated", user, ["previous_secrets"])
+        return _webhook_dto(document, self._clock())
 
     async def delete_webhook(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
@@ -685,8 +725,14 @@ class WebhookService:
         ]
 
     async def purge_expired(self) -> int:
-        """The daily purge: runs older than the retention are deleted."""
-        return await self._logs.purge_before(self._clock() - LOG_RETENTION)
+        """The daily purge: runs older than the retention are deleted (how many
+        is returned), and replaced secrets whose time is over."""
+        now = self._clock()
+        deleted = await self._logs.purge_before(now - LOG_RETENTION)
+        dropped = await self._webhooks.drop_expired_secrets(now)
+        if dropped:
+            logger.info("replaced webhook secrets dropped: {}", dropped)
+        return deleted
 
     # ------------------------------------------------------- privacy panel
 
@@ -955,7 +1001,7 @@ class WebhookService:
         if hook.host != log.host:
             return await self._cancel(log, "destination_changed")
         # what cannot be sent at all fails before any answer is opened
-        url, secret = self._opened(self._targets.of(hook), hook.format)
+        self._opened(self._targets.of(hook), hook.format)
         response_id: Optional[str] = None
         submitted_at: Optional[str] = None
         source: Optional[str] = None
@@ -1026,17 +1072,9 @@ class WebhookService:
                 ),
             )
         del answers, hidden_fields
-        stopped = await self._still_wanted(log)
-        if stopped is not None:
-            return stopped
-        sent = await sender.post(
-            url,
-            secret,
-            body,
-            delivery_id=str(log.id),
-            event=log.event,
-            timestamp=int(self._clock().timestamp()),
-        )
+        sent = await self._send(log, hook, body)
+        if isinstance(sent, Outcome):
+            return sent
         log.status = LogStatus.DELIVERED
         log.finished_at = self._clock()
         log.last_error_code = None
@@ -1052,6 +1090,18 @@ class WebhookService:
             log.attempts,
         )
         return Outcome("delivered")
+
+    async def _post(
+        self, log: ActionLogDocument, url: str, secret: Optional[str], body: bytes
+    ) -> sender.Sent:
+        return await sender.post(
+            url,
+            secret,
+            body,
+            delivery_id=str(log.id),
+            event=log.event,
+            timestamp=int(self._clock().timestamp()),
+        )
 
     def _opened(self, target: Target, format_: str) -> Tuple[str, Optional[str]]:
         """The address and the secret in use (None: the format has no
@@ -1076,6 +1126,53 @@ class WebhookService:
             raise client.SendFailed(refused.code, permanent=True)
         return url, secret
 
+    async def _send(
+        self, log: ActionLogDocument, hook: FormWebhookDocument, body: bytes
+    ) -> Union[sender.Sent, Outcome]:
+        """Send the delivery, signed with the secret in use. A receiver that
+        refuses it perhaps does not know that one yet: the same delivery (id and
+        body) is sent again signed with each secret that was replaced lately,
+        newest first, until one is accepted. The first refusal stands when none
+        is.
+
+        Where to and with which secret is looked up right before each request:
+        while the body was built, or the receiver took its time to answer, the
+        submission may have been erased, the webhook (``hook``, as the body was
+        built for it) switched off or changed, or a secret replaced or stopped."""
+        refusal: Optional[client.SendFailed] = None
+        tried = set()
+        started = self._clock()
+        for _ in range(MAX_REQUESTS):
+            if refusal and self._clock() - started > SEND_AGAIN_WITHIN:
+                break
+            target = await self._still_wanted(log, hook, refusal)
+            if isinstance(target, Outcome):
+                return target
+            url, in_use = self._opened(target, hook.format)
+            secret = in_use
+            if (url, secret) in tried:
+                replaced = self._targets.previous_secrets(target)
+                left = [s for s in replaced if (url, s) not in tried]
+                if not left:
+                    break
+                secret = left[0]
+            tried.add((url, secret))
+            try:
+                sent = await self._post(log, url, secret, body)
+            except client.SendFailed as failed:
+                # no answer, a 5xx: tried again later, as after any attempt
+                if not _refusal(failed):
+                    raise
+                refusal = refusal or failed
+                continue
+            if secret != in_use:
+                log.previous_secret_used = True
+                logger.info(
+                    "webhook accepted with a replaced secret: delivery={}", log.id
+                )
+            return sent
+        raise refusal
+
     async def _workspace_name(self, hook: FormWebhookDocument) -> str:
         """The workspace's name, for the link of a Slack or a Discord message."""
         workspace = (
@@ -1087,11 +1184,19 @@ class WebhookService:
             raise client.SendFailed("config_invalid", permanent=True)
         return workspace.workspace_name
 
-    async def _still_wanted(self, log: ActionLogDocument) -> Optional[Outcome]:
-        """Right before a send: ``None`` when it may go on, else the outcome
-        that stops it: the row, the submission (a deletion during the attempt
-        stops the send) and the webhook (still there, still on for a
-        submission) all exist."""
+    async def _still_wanted(
+        self,
+        log: ActionLogDocument,
+        built_for: FormWebhookDocument,
+        refusal: Optional[client.SendFailed],
+    ) -> Union[Target, Outcome]:
+        """Right before a send: where it goes when it may go on, else the
+        outcome that stops it: the row, the submission (a deletion during the
+        attempt stops the send) and the webhook (still there, still on for a
+        submission) all exist. A delivery that was sent already and met a
+        ``refusal`` is not cancelled: the refusal stands. When the webhook sends
+        something else by now than the body holds, the next attempt builds
+        another: its address may never have been meant to get this one."""
         if await self._logs.get(log.id) is None:
             return Outcome("gone")
         if log.event != payload.EVENT_TEST:
@@ -1104,11 +1209,15 @@ class WebhookService:
                 )
                 return Outcome("gone")
         hook = await self._hook_for(log)
-        if hook is None:
-            return await self._cancel(log, "disabled")
-        if hook.host != log.host:
-            return await self._cancel(log, "destination_changed")
-        return None
+        if hook is None or hook.host != log.host:
+            if refusal is not None:
+                raise refusal
+            return await self._cancel(
+                log, "disabled" if hook is None else "destination_changed"
+            )
+        if _content(hook) != _content(built_for):
+            raise client.SendFailed("webhook_changed", permanent=False)
+        return self._targets.of(hook)
 
     @staticmethod
     def _open_answers(workspace_id, response):
