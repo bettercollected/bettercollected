@@ -88,6 +88,11 @@ TEST_WINDOW_SECONDS = 60
 _OPEN_STATES = (LogStatus.PENDING, LogStatus.RETRYING)
 
 
+class _Unchanged(Exception):
+    """Raised inside a change's ``apply`` when it writes nothing: the change is
+    undone instead of touching the webhook."""
+
+
 @dataclass(frozen=True)
 class Outcome:
     status: str
@@ -310,9 +315,20 @@ def _content(hook: FormWebhookDocument) -> tuple:
     return hook.format, hook.all_questions, hook.fields
 
 
+# what a receiver answers to a signature it does not accept
+_SIGNATURE_REFUSED = (401, 403)
+
+
 def _refusal(failed: client.SendFailed) -> bool:
     """The receiver answered and does not want it (a 4xx, not 408 or 429)."""
     return failed.code == "http_4xx" and failed.permanent
+
+
+def _signature_refused(failed: client.SendFailed) -> bool:
+    """A refusal of the signature (401, 403): worth asking again with an old
+    secret. Another 4xx (400, 404, 410, 413, 422) is about the request itself,
+    and an old secret would only send the same body to the same address again."""
+    return _refusal(failed) and failed.http_status in _SIGNATURE_REFUSED
 
 
 async def _defer_job(log_id: str) -> None:
@@ -675,27 +691,24 @@ class WebhookService:
         enabling = request.enabled is True
         if enabling:
             refuse_when_off()
-        changed: List[str] = []
-        # what is written, onto the webhook as it is stored by then
-        values: Dict[str, Any] = {}
+        # The values asked for are checked here, on the copy read above (the
+        # checks look up names, forms and destinations, which is not done under
+        # the row lock). Whether each one is a change is decided in ``apply``, on
+        # the webhook as it is stored by then: a colleague's change made
+        # meanwhile is neither kept by mistake nor reported as ours.
         format_ = document.format
-        if request.format is not None and request.format != format_:
+        moving = request.format is not None and request.format != format_
+        if moving:
             if format_ != formats.LEGACY_LIST:
                 raise _refused(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
                     "format_locked",
                     "Only a legacy list webhook can be moved to the signed format.",
                 )
-            format_ = values["format"] = formats.ENVELOPE
-            # a legacy list sent every question: so does the envelope it moves
-            # to, unless the creator picks questions in the same request
-            values["all_questions"] = request.fields is None
-            changed.append("format")
-
+            format_ = formats.ENVELOPE
         moves_to: Optional[str] = None  # a destination of the workspace
-        address: Optional[Tuple[str, str]] = None  # its own, new: (url, host)
-        generated: Optional[str] = None
-        if request.destination_id not in (None, document.destination_id):
+        address: Optional[Tuple[str, str]] = None  # its own: (url, host)
+        if request.destination_id is not None:
             if format_ != formats.ENVELOPE:
                 raise _refused(
                     HTTPStatus.UNPROCESSABLE_ENTITY,
@@ -706,40 +719,24 @@ class WebhookService:
             await self._check_again(
                 document.model_copy(update={"destination_id": moves_to}), format_
             )
-            changed.append("destination")
         elif request.url is not None:
             address = await checked_url(
                 self._limiter, request.url, workspace_id, format_
             )
-            if document.destination_id:
-                changed += ["destination", "url"]
-            elif self._targets.has_url(await self._target_of(document), address[0]):
-                address = None
-            else:
-                changed.append("url")
-            if (
-                secret is None
-                and format_ in formats.SIGNED
-                and not document.secret_sealed
-            ):
-                # it signed with the secret of a destination until now, or lost
-                # its own (docs/webhooks.md, "Going back to an older release")
-                secret = generated = signing.new_secret()
-        elif enabling and not document.enabled:
+        elif enabling:
+            # switched on: the address is checked again, not trusted from when
+            # it was saved (also when this copy says it is on: a colleague may
+            # have switched it off meanwhile)
             await self._check_again(document, format_)
-
         if secret is not None:
-            if moves_to or (document.destination_id and address is None):
+            if moves_to:
                 raise _uses_destination()
             if format_ not in formats.SIGNED:
                 raise _not_signed()
-            if not document.destination_id and self._targets.has_secret(
-                await self._target_of(document), secret
-            ):
-                secret = None
-            else:
-                changed.append("secret")
-
+        # for a webhook that ends up with no secret of its own (it leaves a
+        # destination, or lost its own): used only then
+        spare = signing.new_secret()
+        fields: Optional[List[Any]] = None
         if request.fields is not None:
             if format_ != formats.ENVELOPE:
                 raise _refused(
@@ -750,31 +747,23 @@ class WebhookService:
             fields = await self._checked_fields(
                 await self._form_for_variables(form_id), request.fields
             )
-            if fields != document.fields:
-                values["fields"] = fields
-                changed.append("fields")
-            if values.get("all_questions", document.all_questions):
-                # the creator picked the questions: not every one any more
-                values["all_questions"] = False
-                changed.append("all_questions")
-        if "condition" in request.model_fields_set:
+        setting_condition = "condition" in request.model_fields_set
+        condition = None
+        if setting_condition:
             condition = action_conditions.checked_condition(
                 await self._form_for_variables(form_id), request.condition
             )
-            if condition != document.condition:
-                values["condition"] = condition
-                changed.append("condition")
-        if request.enabled is not None and request.enabled != document.enabled:
-            values["enabled"] = request.enabled
-            changed.append("enabled")
-        if not changed:
-            return await self._dto(document)
         now = self._clock()
+        changed: List[str] = []
+        generated: List[str] = []
+        unchanged: List[FormWebhookDocument] = []
         left = None  # the destination it stops using
         if document.destination_id and (moves_to or address):
             left = await self._destinations.get(workspace_id, document.destination_id)
 
         def apply(stored: FormWebhookDocument) -> None:
+            changed.clear()
+            generated.clear()
             if (
                 moves_to or address or secret
             ) and stored.destination_id != document.destination_id:
@@ -783,33 +772,110 @@ class WebhookService:
                     "changed_meanwhile",
                     "Someone else changed this webhook. Reload it and try again.",
                 )
-            if left is not None:
+            if secret is not None and stored.destination_id and address is None:
+                raise _uses_destination()
+            had_own_secret = bool(stored.secret_sealed)
+            if moving and stored.format != formats.ENVELOPE:
+                if stored.format != formats.LEGACY_LIST:
+                    raise _refused(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        "format_locked",
+                        "Only a legacy list webhook can be moved to the signed format.",
+                    )
+                stored.format = formats.ENVELOPE
+                # a legacy list sent every question: so does the envelope it
+                # moves to, unless the creator picks questions in the same request
+                stored.all_questions = fields is None
+                changed.append("format")
+            leaves = bool(stored.destination_id) and (
+                (moves_to is not None and moves_to != stored.destination_id)
+                or address is not None
+            )
+            if leaves and left is not None:
                 signing.leave(stored, left, self._crypto, now)
-            if moves_to:
+            if moves_to is not None and moves_to != stored.destination_id:
                 signing.retire(stored, now)
                 stored.destination_id = moves_to
                 stored.url_sealed = stored.host = ""
-            if secret is not None:
-                signing.replace(stored, self._crypto, secret, now)
+                changed.append("destination")
+            own_secret = secret
+            new_address = False
             if address is not None:
+                if stored.destination_id:
+                    changed.extend(["destination", "url"])
+                    new_address = True
+                elif not self._targets.has_url(
+                    self._targets.of_own(stored), address[0]
+                ):
+                    changed.append("url")
+                    new_address = True
+                if (
+                    own_secret is None
+                    and stored.format in formats.SIGNED
+                    and not had_own_secret
+                ):
+                    # it signed with the secret of a destination until now, or
+                    # lost its own (docs/webhooks.md, "Going back to an older
+                    # release")
+                    own_secret = spare
+                    generated.append(spare)
+            # before the address: the secret it replaces stays bound to the host
+            # it was used with
+            if own_secret is not None:
+                if stored.format not in formats.SIGNED:
+                    raise _not_signed()
+                same = (
+                    not generated
+                    and not stored.destination_id
+                    and self._targets.has_secret(
+                        self._targets.of_own(stored), own_secret
+                    )
+                )
+                if not same:
+                    signing.replace(stored, self._crypto, own_secret, now)
+                    changed.append("secret")
+            if new_address:
                 url, host = address
                 stored.destination_id = None
-                stored.url_sealed = seal_url(
-                    self._crypto, workspace_id, stored.id, url
-                )
+                stored.url_sealed = seal_url(self._crypto, workspace_id, stored.id, url)
                 stored.host = host
-            for name, value in values.items():
-                setattr(stored, name, value)
+            if fields is not None:
+                if stored.format != formats.ENVELOPE:
+                    raise _refused(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        "format_has_no_fields",
+                        "This format sends every question; there is nothing to pick.",
+                    )
+                if fields != stored.fields:
+                    stored.fields = fields
+                    changed.append("fields")
+                if stored.all_questions:
+                    # the creator picked the questions: not every one any more
+                    stored.all_questions = False
+                    changed.append("all_questions")
+            if setting_condition and condition != stored.condition:
+                stored.condition = condition
+                changed.append("condition")
+            if request.enabled is not None and request.enabled != stored.enabled:
+                stored.enabled = request.enabled
+                changed.append("enabled")
+            if not changed:
+                # nothing to write: answer with the webhook as it is stored
+                unchanged.append(stored.model_copy(deep=True))
+                raise _Unchanged()
             stored.updated_by = str(user.id)
 
-        document = await self._change(workspace_id, form_id, webhook_id, apply)
+        try:
+            document = await self._change(workspace_id, form_id, webhook_id, apply)
+        except _Unchanged:
+            return await self._dto(unchanged[0])
         if changed == ["enabled"]:
             await self._record(
                 document, "enabled" if document.enabled else "disabled", user
             )
         else:
             await self._record(document, "updated", user, changed)
-        return await self._answer(document, generated)
+        return await self._answer(document, generated[0] if generated else None)
 
     async def rotate_secret(
         self, workspace_id: RecordId, form_id: str, webhook_id: str, user: User
@@ -837,14 +903,22 @@ class WebhookService:
         """From now on only the secret in use counts, whatever the webhook had
         before. A destination's own are stopped in the workspace."""
         await self._manage(user, workspace_id, form_id)
-        document = await self._webhook_of(workspace_id, form_id, webhook_id)
-        if document.previous_secrets:
+        stopped: List[bool] = []
 
-            def apply(stored: FormWebhookDocument) -> None:
-                stored.previous_secrets = []
-                stored.updated_by = str(user.id)
+        def apply(stored: FormWebhookDocument) -> None:
+            # decided on the locked row: a secret replaced a moment ago (say,
+            # by a colleague) is stopped too, not kept for its 24 hours
+            if not stored.previous_secrets:
+                raise _Unchanged()
+            stored.previous_secrets = []
+            stored.updated_by = str(user.id)
+            stopped.append(True)
 
+        try:
             document = await self._change(workspace_id, form_id, webhook_id, apply)
+        except _Unchanged:
+            document = await self._webhook_of(workspace_id, form_id, webhook_id)
+        if stopped:
             await self._record(document, "updated", user, ["previous_secrets"])
         return await self._dto(document)
 
@@ -1322,16 +1396,18 @@ class WebhookService:
         self, log: ActionLogDocument, hook: FormWebhookDocument, body: bytes
     ) -> Union[sender.Sent, Outcome]:
         """Send the delivery, signed with the secret in use. A receiver that
-        refuses it perhaps does not know that one yet: the same delivery (id and
-        body) is sent again signed with each secret that was replaced lately,
-        newest first, until one is accepted. The first refusal stands when none
-        is.
+        refuses the signature (401, 403) perhaps does not know that one yet: the
+        same delivery (id and body) is sent again signed with each secret that
+        was replaced lately, newest first, until one is accepted. After any
+        refusal, an address saved meanwhile is still asked. The first refusal
+        stands when none is.
 
         Where to and with which secret is looked up right before each request:
         while the body was built, or the receiver took its time to answer, the
         submission may have been erased, the webhook (``hook``, as the body was
         built for it) switched off or changed, or a secret replaced or stopped."""
         refusal: Optional[client.SendFailed] = None
+        old_secrets = False  # the last refusal was of the signature
         tried = set()
         started = self._clock()
         for _ in range(MAX_REQUESTS):
@@ -1343,6 +1419,10 @@ class WebhookService:
             url, in_use = self._opened(target, hook.format)
             secret = in_use
             if (url, secret) in tried:
+                if not old_secrets:
+                    # refused for another reason: only an address saved
+                    # meanwhile is asked, not this one again
+                    break
                 replaced = self._targets.previous_secrets(target)
                 left = [s for s in replaced if (url, s) not in tried]
                 if not left:
@@ -1356,6 +1436,7 @@ class WebhookService:
                 if not _refusal(failed):
                     raise
                 refusal = refusal or failed
+                old_secrets = _signature_refused(failed)
                 continue
             if secret != in_use:
                 log.previous_secret_used = True
