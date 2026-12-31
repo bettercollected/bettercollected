@@ -954,6 +954,8 @@
       "COUNT_other": "{{count}} questions will be sent.",
       "ENABLED": "Send new submissions to this address",
       "ENABLED_HINT": "Turn this off to pause the webhook without deleting it. Submissions made while it is off are not sent later.",
+      "CONTEXT": "Say where each submission comes from",
+      "CONTEXT_HINT": "Adds the workspace, the form (its address, title, language and version) and the title and type of each sent question to every delivery. Turn it off if the receiver refuses fields it does not know.",
       "ADD": "Add webhook",
       "SAVE": "Save changes",
       "CANCEL": "Cancel",
@@ -1030,6 +1032,7 @@
       "format_locked": "Only a legacy format webhook can be switched to the signed format.",
       "format_has_no_fields": "This webhook sends every question. There is nothing to choose.",
       "format_not_signed": "A Slack or Discord webhook has no signing secret.",
+      "format_has_no_context": "Only a webhook in the signed format can say where a submission comes from.",
       "invalid_secret": "Use 24 to 256 letters, digits and symbols, without spaces or accents, with at least 8 different characters and no short part repeated.",
       "url_or_destination": "Choose a destination or enter an address.",
       "uses_destination": "This webhook uses a destination of the workspace. Its secret is changed there.",
@@ -1118,7 +1121,8 @@
         "previous_secrets": "old secret stopped",
         "condition": "condition",
         "format": "format",
-        "all_questions": "every question"
+        "all_questions": "every question",
+        "send_context": "where a submission comes from"
       }
     },
     "DESTINATIONS": {

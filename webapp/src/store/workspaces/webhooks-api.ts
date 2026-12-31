@@ -43,6 +43,8 @@ export interface Webhook {
     format?: WebhookFormat;
     /** An envelope webhook that sends every question the form has. */
     allQuestions?: boolean;
+    /** An envelope webhook whose deliveries also name the workspace, the form and the questions. Missing on an older server: off. */
+    sendContext?: boolean;
     condition?: ActionCondition | null;
     hasSecret: boolean;
     secretSetAt?: string | null;
@@ -77,6 +79,8 @@ export interface WebhookInput {
     condition?: ActionCondition | null;
     /** The only change a person can make: from `legacy_list` to the signed `envelope`. */
     format?: 'envelope';
+    /** The signed envelope only; a new webhook has it on unless this says otherwise. */
+    sendContext?: boolean;
 }
 
 export interface WebhookVariable {

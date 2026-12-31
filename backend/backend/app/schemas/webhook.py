@@ -123,6 +123,11 @@ class FormWebhookDocument(Record):
     # included), named after their own ids, instead of the ``fields`` list. Set
     # by the move of a built-in action, cleared when the creator picks questions
     all_questions: bool = False
+    # ``envelope`` only: each delivery also names the workspace, the form and
+    # the questions it holds (``context.py``). Off for a webhook saved before
+    # the switch existed, so its receiver gets the body it was built for; on for
+    # a new one unless its creator turns it off
+    send_context: bool = False
     # how the webhook came to be and from what: ``migrated_builtin`` and the id
     # of the form action it replaced; None for one a person made
     created_via: Optional[str] = None

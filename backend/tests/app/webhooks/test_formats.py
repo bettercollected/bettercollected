@@ -92,6 +92,7 @@ async def moved(workspace, form, format_, url, *, secret=True, **values):
     row.all_questions = format_ == formats.ENVELOPE
     row.created_via = "migrated_builtin"
     row.source_action_id = "65b0000000000000000000a1"
+    row.send_context = False  # a moved action never had the context
     row.url_sealed = seal_url(container.crypto(), workspace.id, row.id, url)
     row.host = url.split("/")[2]
     if not secret:
@@ -294,8 +295,8 @@ async def test_an_all_questions_envelope_sends_every_question_under_its_id(
     assert outcome.status == "delivered"
     sent = json.loads(legacy_server.requests[0].body)
     # the signed envelope, with every question a webhook can send (no file, no
-    # statement), keyed by the question's id
-    assert list(sent) == ENVELOPE
+    # statement), keyed by the question's id; a moved action has no context
+    assert list(sent) == ENVELOPE[:6]
     assert list(sent["data"]) == [
         "name", "story", "mail", "age", "agree", "born", "colour", "colours", "people"
     ]
@@ -361,6 +362,7 @@ async def test_a_slack_or_discord_row_cannot_be_moved_or_pointed_elsewhere(works
         (WebhookUpdateDto(url="https://evil.example.org/hooks"), "host_not_allowed"),
         (WebhookUpdateDto(url="https://hooks.slack.com.evil.example/x"), "host_not_allowed"),
         (WebhookUpdateDto(fields=[FieldDto(source="name")]), "format_has_no_fields"),
+        (WebhookUpdateDto(send_context=True), "format_has_no_context"),
     ):
         with pytest.raises(HTTPException) as refused:
             await service.update_webhook(workspace.id, form.form_id, slack.id, request, testUser)
@@ -396,7 +398,8 @@ async def test_after_the_switch_the_receiver_still_gets_every_question(
     _response, _log, outcome = await deliver(workspace, form, legacy, memory_jobs)
     assert outcome.status == "delivered"
     sent = json.loads(legacy_server.requests[0].body)
-    assert list(sent) == ENVELOPE
+    # the context stays off until it is turned on: the receiver was not built for it
+    assert list(sent) == ENVELOPE[:6]
     assert sent["data"]["name"] == "Ada Example" and sent["data"]["age"] == 36
     assert len(sent["data"]) == 9
 

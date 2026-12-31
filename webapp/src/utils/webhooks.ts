@@ -28,6 +28,7 @@ export const ERROR_CODES = [
     'host_not_allowed',
     'format_locked',
     'format_has_no_fields',
+    'format_has_no_context',
     'format_not_signed',
     'invalid_secret',
     'url_or_destination',

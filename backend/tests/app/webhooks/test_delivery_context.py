@@ -15,10 +15,12 @@ from backend.app.container import container
 from backend.app.models.dtos.settings_patch import SettingsPatchDto
 from backend.app.models.workspace import WorkspaceFormSettings
 from backend.app.schemas.workspace import WorkspaceDocument
+from backend.app.repositories.postgres.forms import PostgresFormRepository
+from backend.app.schemas.webhook import FormWebhookDocument
 from backend.app.schemas.workspace_form import WorkspaceFormDocument
 from backend.app.services.registration import body as body_builder
 from backend.app.services.webhooks import context, payload
-from backend.app.services.webhooks.service import FieldDto
+from backend.app.services.webhooks.service import FieldDto, WebhookUpdateDto
 from backend.config import settings
 from backend.db.models import WorkspaceFormRow
 from tests.app.controllers.data import testUser
@@ -172,7 +174,89 @@ async def test_a_form_that_was_never_published_has_no_version_yet(setup):
     assert sent["form"]["language"] is None  # the form has none set
 
 
+# ---------------------------------------------------------------- the switch
+
+
+async def switched(setup, form, hook, on):
+    return await container.webhook_service().update_webhook(
+        setup.workspace.id, form.form_id, hook.id, WebhookUpdateDto(send_context=on), testUser
+    )
+
+
+async def test_a_webhook_saved_before_the_switch_keeps_its_body(setup):
+    # what an older release stored has no such key, which reads as off
+    assert FormWebhookDocument.model_fields["send_context"].default is False
+    form = await make_form(setup.workspace)
+    hook = await make_webhook(setup.workspace, form, ["name"])
+    repo = container.form_webhook_repo()
+    row = await repo.get(setup.workspace.id, form.form_id, hook.id)
+    stored = row.model_dump(mode="json")
+    stored.pop("send_context")
+    await repo.save(FormWebhookDocument.model_validate(stored))
+    _response, row = await submitted(setup, form)
+    sent = await sent_for(setup, row)
+    assert list(sent) == ENVELOPE[:6] and sent["data"] == {"name": "Ada Example"}
+    queued = await container.webhook_service().send_test(
+        setup.workspace.id, form.form_id, hook.id, testUser
+    )
+    assert list(await sent_for(setup, queued)) == ENVELOPE[:6]
+
+
+async def test_the_context_is_turned_on_and_off_per_webhook(setup):
+    form = await make_form(setup.workspace)
+    hook = await make_webhook(setup.workspace, form, ["name"], send_context=False)
+    service = container.webhook_service()
+    (listed,) = await service.list_webhooks(setup.workspace.id, form.form_id, testUser)
+    assert listed.send_context is False
+    _response, row = await submitted(setup, form)
+    assert list(await sent_for(setup, row)) == ENVELOPE[:6]
+
+    answer = await switched(setup, form, hook, True)
+    assert answer.send_context is True
+    _response, row = await submitted(setup, form)
+    assert list(await sent_for(setup, row)) == ENVELOPE
+
+    await switched(setup, form, hook, False)
+    _response, row = await submitted(setup, form)
+    assert list(await sent_for(setup, row)) == ENVELOPE[:6]
+    audit = await service.list_audit(setup.workspace.id, form.form_id, testUser)
+    assert [a.changed for a in audit].count(["send_context"]) == 2
+    # asking for what it already is writes nothing
+    await switched(setup, form, hook, False)
+    audit = await service.list_audit(setup.workspace.id, form.form_id, testUser)
+    assert [a.changed for a in audit].count(["send_context"]) == 2
+
+
+async def test_a_new_webhook_has_it_on(setup):
+    form = await make_form(setup.workspace)
+    hook = await make_webhook(setup.workspace, form, ["name"])
+    assert hook.send_context is True
+
+
 # ------------------------------------------------------- which form it tells
+
+
+async def test_the_version_is_that_of_the_form_whose_questions_are_told(
+    setup, monkeypatch
+):
+    form = await make_form(setup.workspace)
+    await make_webhook(setup.workspace, form, ["name"])
+    _response, row = await submitted(setup, form)
+    service = container.workspace_form_service()
+    renamed = [{**FIELDS[0], "title": "Your name"}, *FIELDS[1:]]
+    await service.update_form(
+        setup.workspace.id, RecordId(form.form_id), standard_form(renamed), testUser
+    )
+    await service.publish_form(setup.workspace.id, form.form_id, testUser)
+
+    # the version it was given on is gone: the latest one is told, with its number
+    async def gone(self, form_id, version):
+        return None
+
+    monkeypatch.setattr(PostgresFormRepository, "get_form_by_by_version", gone)
+    sent = await sent_for(setup, row)
+    assert sent["questions"] == {"name": {**NAME, "title": "Your name"}}
+    assert sent["form"]["version"] == 2
 
 
 async def test_it_tells_the_version_that_was_answered_and_the_present_address(setup):

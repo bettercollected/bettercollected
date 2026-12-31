@@ -92,11 +92,20 @@ its other fields are those of a real delivery. A response that an API key made a
 
 `workspace`, `form` and `questions` say it in terms a receiver knows (in the `envelope` [format](#formats) only). None of them holds an answer.
 
+They are sent only by a webhook that has **Say where each submission comes from** on (`sendContext` in the [API](#api-workspace-staff-camelcase)), test
+events included. A new webhook has it on unless its creator turns it off. A webhook saved before the switch existed, and a moved built-in action, has it
+off: its receiver keeps getting the body it was built for until someone turns it on. A Slack, Discord or legacy format webhook cannot have it (422
+`format_has_no_context`); one switched to the signed format starts with it off. Turning it on or off is recorded in the webhook's change history
+(`send_context`).
+
+Going back to a release from before the switch: that release does not know it. It sends no context for any webhook and leaves the switch out of a webhook it
+saves, which turns it off once the newer release runs again.
+
 | Field | What it is |
 |---|---|
 | `workspace.id`, `workspace.slug` | The workspace. A form's slug is unique only within one workspace, so a receiver that goes by slugs needs both. This slug can change too, the id cannot. |
 | `form.slug`, `form.url` | The form's public address at the moment of sending: on the workspace's [own domain](custom-domain.md) once that is in use, else on `API_CLIENT_URL`, as in the mails the server sends. Set that to the address your forms are on. Both can change, `form_id` is the fixed reference. |
-| `form.title`, `form.language`, `form.version` | Those of the published version that was filled in. The language is a tag such as `nl`, `null` when the form has none set. A test event has the latest published version, and `version` is `null` while the form was never published. |
+| `form.title`, `form.language`, `form.version` | Those of the published version that was filled in (the latest one when that version can no longer be read: `version` is always that of the form whose questions are named). The language is a tag such as `nl`, `null` when the form has none set. A test event has the latest published version, and `version` is `null` while the form was never published. |
 | `questions` | The questions of `data`, under the same names and in the form's order, hidden fields last. Each has a `title` (plain text, at most 200 characters), a `type` and `hidden`. |
 
 - **`type`** is `short_text`, `long_text`, `email`, `url`, `phone_number`, `number`, `rating`, `linear_rating`, `opinion_scale`, `yes_no`, `date`, `day`, `time`,
@@ -294,11 +303,11 @@ address, by **host name** only, and that deleting a response here does not delet
 | | |
 |---|---|
 | `GET /workspaces/{ws}/webhooks/status` | `{"enabled": bool}` (any member) |
-| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, `destination` (`{id, name}`, or null for an address of its own), questions, `format`, `allQuestions`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
+| `GET /workspaces/{ws}/forms/{form}/webhooks` | the form's webhooks: host, `destination` (`{id, name}`, or null for an address of its own), questions, `format`, `allQuestions`, `sendContext`, state, `secretSetAt`, `previousSecretUntil` (no secrets, no addresses) |
 | `GET .../webhooks/{id}/detail` | one webhook with its address opened (to edit it; null when it uses a destination); `workspace.manage` |
 | `GET .../webhooks/variables` | the form's questions that can be mapped |
-| `POST .../webhooks` | `{url, secret?, fields:[{source,key}], condition, enabled}` -> 201, with `secret` (once) when none was given; or `destinationId` in place of `url` and `secret` (422 `url_or_destination` for both or neither) |
-| `PATCH .../webhooks/{id}` | `{url?, secret?, destinationId?, fields?, condition?, enabled?, format?}` (a null in any field but `condition` counts as not given; `url` on a webhook that uses a destination gives it an address of its own, `destinationId` moves it to a destination; `secret` on one that uses a destination: 422 `uses_destination`; `condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`; 409 `changed_meanwhile` when someone else moves it to or from a destination at the same moment) |
+| `POST .../webhooks` | `{url, secret?, fields:[{source,key}], condition, enabled, sendContext?}` (`sendContext` defaults to `true`) -> 201, with `secret` (once) when none was given; or `destinationId` in place of `url` and `secret` (422 `url_or_destination` for both or neither) |
+| `PATCH .../webhooks/{id}` | `{url?, secret?, destinationId?, fields?, condition?, enabled?, format?, sendContext?}` (a null in any field but `condition` counts as not given; `url` on a webhook that uses a destination gives it an address of its own, `destinationId` moves it to a destination; `secret` on one that uses a destination: 422 `uses_destination`; `condition: null` removes it; `format` can only be `"envelope"`, on a `legacy_list` webhook: 422 `format_locked` otherwise; `fields` on a webhook that sends every question because of its format: 422 `format_has_no_fields`; `sendContext: true` on a webhook that is not in the signed format: 422 `format_has_no_context`; 409 `changed_meanwhile` when someone else moves it to or from a destination at the same moment) |
 | `DELETE .../webhooks/{id}` | 204 |
 | `POST .../webhooks/{id}/rotate-secret` | a new `secret`, once; the old one works for 24 more hours; 422 `uses_destination` when a destination signs |
 | `POST .../webhooks/{id}/stop-old-secrets` | ends that at once |

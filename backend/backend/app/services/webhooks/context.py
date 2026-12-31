@@ -40,7 +40,8 @@ class WebhookContext:
         version: Optional[int],
         mapping: Iterable[Tuple[str, str]],
     ) -> Dict[str, Any]:
-        """``form`` and ``version``: what the response was given on. Its title,
+        """``form`` and ``version``: the form the delivery was made from (the
+        one the response was given on, or the latest when that one is gone). Its title,
         its language and its questions are told; the slug and the link are the
         present ones."""
         workspace = await self._read(
