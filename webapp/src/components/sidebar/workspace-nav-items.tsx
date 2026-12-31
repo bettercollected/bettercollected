@@ -1,7 +1,7 @@
 import React from 'react';
 
 import MembersIcon from '@Components/icons/members';
-import { Blocks, Code2, ListChecks, LockKeyhole, Palette, ScrollText, SendToBack, ShieldCheck, ShieldHalf, Sparkles } from 'lucide-react';
+import { Blocks, Code2, ListChecks, LockKeyhole, Palette, ScrollText, SendToBack, ShieldCheck, ShieldHalf, Sparkles, Webhook } from 'lucide-react';
 
 import { members } from '@app/constants/locales/members';
 import { Can, dashboardUrl, defaultAiTabUrl, workspaceSectionLabels, workspaceSectionUrls } from '@app/lib/workspace-sections';
@@ -15,6 +15,8 @@ interface WorkspaceNavOptions {
     ssoEnabled: boolean;
     /** Sending submissions to a case system is on for this server. */
     registrationEnabled?: boolean;
+    /** Webhooks are on for this server (the page of the workspace's webhook destinations). */
+    webhooksEnabled?: boolean;
     /** Options from workspace lists are on for this server (the lists page). */
     optionSourcesEnabled?: boolean;
     /** The library of reusable sections is on for this server (the sections page). */
@@ -29,12 +31,12 @@ interface WorkspaceNavOptions {
 
 /**
  * The sidebar's Workspace group: Members, Themes, Single sign-on, Case system
- * (only while this server sends to case systems), Embedding (only while this
+ * (only while this server sends to case systems), Webhooks (only while it has webhooks on), Embedding (only while this
  * server has embedding on), Spam protection (only while it has the spam check on), AI. The
  * drawer hides an item from members without its permission (the API refuses
  * them anyway); AI has no permission, every member has Memory and Settings.
  */
-export function workspaceNavItems({ workspaceName, t, can, ssoEnabled, registrationEnabled = false, optionSourcesEnabled = false, reusableSectionsEnabled = false, embedEnabled = false, captchaEnabled = false, auditLogUiEnabled = false }: WorkspaceNavOptions): Array<INavbarItem> {
+export function workspaceNavItems({ workspaceName, t, can, ssoEnabled, registrationEnabled = false, webhooksEnabled = false, optionSourcesEnabled = false, reusableSectionsEnabled = false, embedEnabled = false, captchaEnabled = false, auditLogUiEnabled = false }: WorkspaceNavOptions): Array<INavbarItem> {
     const base = dashboardUrl(workspaceName);
     const urls = workspaceSectionUrls(workspaceName);
     const iconClass = 'h-5 w-5 stroke-2';
@@ -80,6 +82,18 @@ export function workspaceNavItems({ workspaceName, t, can, ssoEnabled, registrat
                       url: urls.caseSystem,
                       permission: WorkspacePermission.WORKSPACE_MANAGE,
                       icon: <SendToBack className={iconClass} />
+                  }
+              ]
+            : []),
+        // Webhook destinations (an address and a signing secret forms can share): only while this server has webhooks on.
+        ...(webhooksEnabled
+            ? [
+                  {
+                      key: 'webhooks',
+                      name: t(workspaceSectionLabels.webhooks),
+                      url: urls.webhooks,
+                      permission: WorkspacePermission.WORKSPACE_MANAGE,
+                      icon: <Webhook className={iconClass} />
                   }
               ]
             : []),

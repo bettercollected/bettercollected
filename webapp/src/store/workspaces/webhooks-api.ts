@@ -131,13 +131,58 @@ export interface WebhookDeliveriesQuery {
     offset?: number;
 }
 
+// A destination: an address and one signing secret the workspace keeps for its
+// forms' webhooks. Every call is `/workspaces/{id}/webhooks/destinations...`.
+
+export interface WebhookDestinationForm {
+    formId: string;
+    title?: string | null;
+}
+
+/** What the list shows: the host, never the address. */
+export interface WebhookDestination {
+    id: string;
+    name: string;
+    host: string;
+    /** The forms with a webhook that uses it. */
+    forms: WebhookDestinationForm[];
+    secretSetAt?: string | null;
+    /** Until when a secret it had before still counts. */
+    previousSecretUntil?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+}
+
+/** The only read that carries the address, to edit it. */
+export interface WebhookDestinationDetail extends WebhookDestination {
+    url: string;
+}
+
+/** The answer to a create or a rotation: with a secret only when the server generated one. */
+export type SavedWebhookDestination = WebhookDestination & { secret?: string };
+
+export interface WebhookDestinationInput {
+    name?: string;
+    url?: string;
+    secret?: string;
+}
+
 type FormKey = { workspaceId: string; formId: string };
+type DestinationKey = { workspaceId: string; destinationId: string };
 
 const WEBHOOKS_TAG = 'WEBHOOKS_TAG';
 const DELIVERIES_TAG = 'WEBHOOK_DELIVERIES_TAG';
 const AUDIT_TAG = 'WEBHOOK_AUDIT_TAG';
+const DESTINATIONS_TAG = 'WEBHOOK_DESTINATIONS_TAG';
 
-export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOOKS_TAG, DELIVERIES_TAG, AUDIT_TAG] }).injectEndpoints({
+// A form's webhook shows the host and the name of its destination, and a destination the forms that use it: a change
+// to one refreshes the other.
+const WEBHOOK_CHANGED = [WEBHOOKS_TAG, AUDIT_TAG, DESTINATIONS_TAG] as const;
+const DESTINATION_CHANGED = [DESTINATIONS_TAG, WEBHOOKS_TAG] as const;
+
+const destinationUrl = ({ workspaceId, destinationId }: DestinationKey) => `/workspaces/${workspaceId}/webhooks/destinations/${encodeURIComponent(destinationId)}`;
+
+export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOOKS_TAG, DELIVERIES_TAG, AUDIT_TAG, DESTINATIONS_TAG] }).injectEndpoints({
     endpoints: (builder) => ({
         // Any member may ask; false hides every webhook screen.
         getWebhooksStatus: builder.query<{ enabled: boolean }, string>({
@@ -156,24 +201,24 @@ export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOO
         }),
         createWebhook: builder.mutation<SavedWebhook, FormKey & { body: WebhookInput }>({
             query: ({ workspaceId, formId, body }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks`, method: 'POST', body }),
-            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+            invalidatesTags: [...WEBHOOK_CHANGED]
         }),
         updateWebhook: builder.mutation<SavedWebhook, FormKey & { webhookId: string; body: WebhookInput }>({
             query: ({ workspaceId, formId, webhookId, body }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}`, method: 'PATCH', body }),
-            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+            invalidatesTags: [...WEBHOOK_CHANGED]
         }),
         deleteWebhook: builder.mutation<void, FormKey & { webhookId: string }>({
             query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}`, method: 'DELETE' }),
-            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+            invalidatesTags: [...WEBHOOK_CHANGED]
         }),
         rotateWebhookSecret: builder.mutation<WebhookWithSecret, FormKey & { webhookId: string }>({
             query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}/rotate-secret`, method: 'POST' }),
-            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+            invalidatesTags: [...WEBHOOK_CHANGED]
         }),
         // From now on only the secret in use counts.
         stopOldWebhookSecrets: builder.mutation<Webhook, FormKey & { webhookId: string }>({
             query: ({ workspaceId, formId, webhookId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/${webhookId}/stop-old-secrets`, method: 'POST' }),
-            invalidatesTags: [WEBHOOKS_TAG, AUDIT_TAG]
+            invalidatesTags: [...WEBHOOK_CHANGED]
         }),
         // A real, signed delivery of sample data (owners and admins; 429 after 5 a minute).
         sendWebhookTest: builder.mutation<WebhookDelivery, FormKey & { webhookId: string }>({
@@ -193,6 +238,35 @@ export const webhooksApi = workspacesApi.enhanceEndpoints({ addTagTypes: [WEBHOO
         getWebhookAudit: builder.query<WebhookAuditEntry[], FormKey>({
             query: ({ workspaceId, formId }) => ({ url: `/workspaces/${workspaceId}/forms/${formId}/webhooks/audit`, method: 'GET' }),
             providesTags: [AUDIT_TAG]
+        }),
+        getWebhookDestinations: builder.query<WebhookDestination[], string>({
+            query: (workspaceId) => ({ url: `/workspaces/${workspaceId}/webhooks/destinations`, method: 'GET' }),
+            providesTags: [DESTINATIONS_TAG]
+        }),
+        getWebhookDestination: builder.query<WebhookDestinationDetail, DestinationKey>({
+            query: (key) => ({ url: destinationUrl(key), method: 'GET' }),
+            providesTags: [DESTINATIONS_TAG]
+        }),
+        createWebhookDestination: builder.mutation<SavedWebhookDestination, { workspaceId: string; body: WebhookDestinationInput }>({
+            query: ({ workspaceId, body }) => ({ url: `/workspaces/${workspaceId}/webhooks/destinations`, method: 'POST', body }),
+            invalidatesTags: [...DESTINATION_CHANGED]
+        }),
+        updateWebhookDestination: builder.mutation<WebhookDestination, DestinationKey & { body: WebhookDestinationInput }>({
+            query: ({ body, ...key }) => ({ url: destinationUrl(key), method: 'PATCH', body }),
+            invalidatesTags: [...DESTINATION_CHANGED]
+        }),
+        rotateWebhookDestinationSecret: builder.mutation<SavedWebhookDestination, DestinationKey>({
+            query: (key) => ({ url: `${destinationUrl(key)}/rotate-secret`, method: 'POST' }),
+            invalidatesTags: [...DESTINATION_CHANGED]
+        }),
+        stopOldWebhookDestinationSecrets: builder.mutation<WebhookDestination, DestinationKey>({
+            query: (key) => ({ url: `${destinationUrl(key)}/stop-old-secrets`, method: 'POST' }),
+            invalidatesTags: [...DESTINATION_CHANGED]
+        }),
+        // 409 `destination_in_use` with `forms` while a form uses it.
+        deleteWebhookDestination: builder.mutation<void, DestinationKey>({
+            query: (key) => ({ url: destinationUrl(key), method: 'DELETE' }),
+            invalidatesTags: [...DESTINATION_CHANGED]
         })
     })
 });
@@ -209,5 +283,12 @@ export const {
     useStopOldWebhookSecretsMutation,
     useSendWebhookTestMutation,
     useGetWebhookDeliveriesQuery,
-    useGetWebhookAuditQuery
+    useGetWebhookAuditQuery,
+    useGetWebhookDestinationsQuery,
+    useGetWebhookDestinationQuery,
+    useCreateWebhookDestinationMutation,
+    useUpdateWebhookDestinationMutation,
+    useRotateWebhookDestinationSecretMutation,
+    useStopOldWebhookDestinationSecretsMutation,
+    useDeleteWebhookDestinationMutation
 } = webhooksApi;

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import enBuilder from '../../public/locales/en/builder.json';
 import nlBuilder from '../../public/locales/nl/builder.json';
-import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, errorCodeOf, errorField, errorKey, formatDuration, hostOf, isSigned, isValidKey, isValidSecret, urlProblem } from './webhooks';
+import { DELIVERY_ERROR_CODES, ERROR_CODES, andForget, defaultKeyOf, deliveryErrorKey, destinationErrorKey, errorCodeOf, errorField, errorKey, formatDuration, hostOf, isSigned, isValidKey, isValidSecret, urlProblem, urlProblemKey } from './webhooks';
 
 describe('urlProblem', () => {
     it.each([
@@ -57,6 +57,7 @@ describe('names, codes and keys', () => {
         for (const code of ['invalid_url', 'not_https', 'not_allowed', 'unreachable']) expect(errorField(code)).toBe('url');
         for (const code of ['invalid_key', 'file_not_sent', 'unknown_variable']) expect(errorField(code)).toBe('fields');
         expect(errorField('invalid_secret')).toBe('secret');
+        for (const code of ['invalid_name', 'name_taken']) expect(errorField(code)).toBe('name');
         expect(errorField('webhooks_off')).toBeNull();
     });
 
@@ -74,6 +75,18 @@ describe('names, codes and keys', () => {
     it('knows which formats are signed', () => {
         for (const format of [undefined, 'envelope', 'legacy_list']) expect(isSigned(format)).toBe(true);
         for (const format of ['slack', 'discord']) expect(isSigned(format)).toBe(false);
+    });
+
+    it("speaks of a destination on its page, and of a webhook on the form's", () => {
+        expect(destinationErrorKey('not_found')).toBe('WEBHOOKS.DESTINATIONS.NOT_FOUND');
+        expect(destinationErrorKey('name_taken')).toBe('WEBHOOKS.ERROR.name_taken');
+        expect(errorKey('not_found')).toBe('WEBHOOKS.ERROR.not_found');
+        for (const tree of [enBuilder as any, nlBuilder as any])
+            for (const key of [...['not_found', 'url_unreadable', 'rate_limited'].map(destinationErrorKey), ...(['empty', 'not_https', 'invalid_url'] as const).map(urlProblemKey)])
+                expect(
+                    key.split('.').reduce((node, part) => node?.[part], tree),
+                    key
+                ).toBeTruthy();
     });
 
     it('takes the answer of a request out of the query cache once it is there, refused or not', async () => {

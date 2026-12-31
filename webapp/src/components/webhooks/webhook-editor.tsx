@@ -11,7 +11,7 @@ import { Button } from '@app/shadcn/components/ui/button';
 import { Switch } from '@app/shadcn/components/ui/switch';
 import { ActionCondition, SavedWebhook, WebhookDetail, WebhookInput, WebhookVariable, useCreateWebhookMutation, useUpdateWebhookMutation } from '@app/store/workspaces/webhooks-api';
 import { variableTypeKey } from '@app/utils/registration';
-import { MAX_FIELDS, andForget, defaultKeyOf, errorCodeOf, errorField, errorKey, hostOf, isSigned, isValidKey, isValidSecret, sendsEveryQuestionByFormat, urlProblem } from '@app/utils/webhooks';
+import { MAX_FIELDS, andForget, defaultKeyOf, errorCodeOf, errorField, errorKey, hostOf, isSigned, isValidKey, isValidSecret, sendsEveryQuestionByFormat, urlProblem, urlProblemKey } from '@app/utils/webhooks';
 
 interface Props {
     workspaceId: string;
@@ -75,7 +75,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, webhook,
     const everyUntilPicked = !everyByFormat && !!webhook?.allQuestions;
 
     const problem = urlProblem(url);
-    const urlError = serverErrors.url ?? (urlTouched && problem ? t(problem === 'empty' ? 'WEBHOOKS.EDITOR.URL_EMPTY' : problem === 'not_https' ? 'WEBHOOKS.ERROR.not_https' : 'WEBHOOKS.ERROR.invalid_url') : null);
+    const urlError = serverErrors.url ?? (urlTouched && problem ? t(urlProblemKey(problem)) : null);
     const choosable = (v: WebhookVariable) => v.supported;
     const saving = creating || updating;
     const names = useMemo(() => variables.filter(choosable), [variables]);

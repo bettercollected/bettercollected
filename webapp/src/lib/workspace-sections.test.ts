@@ -95,6 +95,7 @@ describe('workspaceSectionUrls', () => {
             domains: '/acme/dashboard/sso/domains',
             security: '/acme/dashboard/sso/security',
             caseSystem: '/acme/dashboard/case-system',
+            webhooks: '/acme/dashboard/webhooks',
             embedding: '/acme/dashboard/embedding',
             spamCheck: '/acme/dashboard/spam-protection',
             lists: '/acme/dashboard/lists',

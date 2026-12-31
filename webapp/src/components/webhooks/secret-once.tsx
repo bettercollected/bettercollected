@@ -10,8 +10,8 @@ import { Button } from '@app/shadcn/components/ui/button';
  * A signing secret the server generated, shown once, right after it was created
  * or rotated. It lives only in this component's props: closing the notice drops
  * it, and the server never returns it again. `name` says whose it is: the host
- * of the webhook. The notice takes the focus, as it may be far from the button
- * that asked for it.
+ * of a form's webhook, or the name of a workspace's destination. The notice
+ * takes the focus, as it may be far from the button that asked for it.
  */
 export default function SecretOnce({ secret, name, rotated, onDone }: { secret: string; name: string; rotated?: boolean; onDone: () => void }) {
     const { t } = useTranslation('builder');
