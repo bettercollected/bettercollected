@@ -169,20 +169,22 @@ def _walk_title(node: Any) -> str:
     return "".join(_walk_title(child) for child in _list(node.get("content")))
 
 
-def field_title(field_: Dict[str, Any]) -> str:
-    """The question as a column title (``extractTextfromJSON``): a plain-text
-    version of a rich title, answer pipes as their label, else the legacy
-    ``value``, else the type's placeholder."""
+def title_text(field_: Dict[str, Any]) -> str:
+    """The question in plain text: a rich title with its answer pipes as their
+    label, else the legacy ``value``. Empty when it has neither."""
     title = field_.get("title")
-    kind = field_.get("type") or "text"
-    placeholder = _PLACEHOLDERS.get(kind, "No Field Selected")
     if not title:
         value = field_.get("value")
-        return value if isinstance(value, str) and value else placeholder
+        return value if isinstance(value, str) else ""
     if isinstance(title, str):
         return title
-    text = " ".join(_walk_title(node) for node in _list(_dict(title).get("content"))).strip()
-    return text or placeholder
+    return " ".join(_walk_title(node) for node in _list(_dict(title).get("content"))).strip()
+
+
+def field_title(field_: Dict[str, Any]) -> str:
+    """The question as a column title (``extractTextfromJSON``): its text, else
+    the type's placeholder."""
+    return title_text(field_) or _PLACEHOLDERS.get(field_.get("type") or "text", "No Field Selected")
 
 
 # --------------------------------------------------------------- form structure

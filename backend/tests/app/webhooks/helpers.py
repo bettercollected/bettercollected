@@ -16,6 +16,11 @@ from backend.app.services.webhooks.service import FieldDto, WebhookCreateDto
 from tests.app.controllers.data import testUser
 
 URL = "https://case.example.org/hooks/intake"
+# the fields of the signed body, in their order: a new one goes to the end
+ENVELOPE = [
+    "event", "delivery_id", "form_id", "response_id", "submitted_at", "data",
+    "workspace", "form", "questions",
+]
 
 
 async def make_webhook(workspace, form, fields=("name", "age"), user=testUser, **overrides):

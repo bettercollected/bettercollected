@@ -48,6 +48,8 @@ export default function WebhookEditor({ workspaceId, formId, variables, destinat
         destination: webhook?.destination?.id ?? '',
         url: webhook?.url ?? '',
         on: webhook?.enabled ?? true,
+        // a webhook saved before the switch existed has it off: its receiver keeps the body it was built for
+        context: webhook ? !!webhook.sendContext : true,
         // source -> the name it gets in the body
         chosen: Object.fromEntries((webhook?.fields ?? []).map((f) => [f.source, f.key])) as Record<string, string>,
         condition: webhook?.condition ?? null
@@ -62,6 +64,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, destinat
     const [urlTouched, setUrlTouched] = useState(false);
     const [secret, setSecret] = useState('');
     const [on, setOn] = useState(start.on);
+    const [context, setContext] = useState(start.context);
     const [chosen, setChosen] = useState(start.chosen);
     const [condition, setCondition] = useState<ActionCondition | null>(start.condition);
     const [serverErrors, setServerErrors] = useState<{ destination?: string; url?: string; secret?: string; fields?: string; condition?: string; general?: string }>({});
@@ -77,6 +80,8 @@ export default function WebhookEditor({ workspaceId, formId, variables, destinat
 
     // a built-in action that moved here sends every question by its format: nothing to pick
     const everyByFormat = sendsEveryQuestionByFormat(webhook?.format);
+    // only the signed envelope can say where a submission comes from
+    const envelope = !everyByFormat;
     // an envelope that sends every question until questions are ticked
     const everyUntilPicked = !everyByFormat && !!webhook?.allQuestions;
 
@@ -145,6 +150,7 @@ export default function WebhookEditor({ workspaceId, formId, variables, destinat
         const withFields = !everyByFormat && !(everyUntilPicked && count === 0);
         if (withFields && (!webhook || chosen !== start.chosen)) body.fields = sent.map(([source, key]) => ({ source, key: key.trim() }));
         if (!webhook || on !== start.on) body.enabled = on;
+        if (envelope && (!webhook || context !== start.context)) body.sendContext = context;
         if (!webhook || condition !== start.condition) body.condition = condition;
         const moved = (destination?.id ?? '') !== start.destination;
         // one that lost its secret gets another with its address
@@ -365,6 +371,20 @@ export default function WebhookEditor({ workspaceId, formId, variables, destinat
                 </label>
             </div>
             <p className="max-w-[62ch] text-xs leading-relaxed text-black-600">{t('WEBHOOKS.EDITOR.ENABLED_HINT')}</p>
+
+            {envelope && (
+                <>
+                    <div className="flex items-center gap-3">
+                        <Switch id="webhook-context" checked={context} aria-labelledby="webhook-context-label" aria-describedby="webhook-context-hint" onCheckedChange={setContext} />
+                        <label id="webhook-context-label" htmlFor="webhook-context" className="cursor-pointer text-sm font-medium text-black-900">
+                            {t('WEBHOOKS.EDITOR.CONTEXT')}
+                        </label>
+                    </div>
+                    <p id="webhook-context-hint" className="max-w-[62ch] text-xs leading-relaxed text-black-600">
+                        {t('WEBHOOKS.EDITOR.CONTEXT_HINT')}
+                    </p>
+                </>
+            )}
 
             {serverErrors.general && (
                 <p role="alert" className="text-sm font-medium text-[#A83434]">

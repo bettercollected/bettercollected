@@ -1117,13 +1117,14 @@ admins (`workspace.manage`) send the mapped questions' answers to an https addre
 a destination the workspace's forms share. Docs: `docs/webhooks.md`. Rules to keep:
 
 - Code in `services/webhooks/` (`guard.py` address rules, `sender.py` the signed POST, `payload.py` body and signature,
-  `retry.py` the schedule, `service.py` the logic of a form's webhooks, `destinations.py` the workspace's destinations,
-  `targets.py` where a webhook sends and what signs it, `signing.py` the secret, `checks.py` what both services refuse
-  alike), tables `form_webhooks`, `action_logs`, `webhook_audit_entries` (revision 0024), `workspace_webhook_destinations`
-  (revision 0043), router `controllers/webhooks_router.py`. No creator code: it runs in the backend jobs worker on the
-  **`webhooks` queue** (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the actions
-  executor. `bc_jobs_exec` must stay unable to see or queue it (`jobs/schema.py`, the RLS test in
-  `tests/app/jobs/test_executor_role.py`): any new queue is invisible to it by default, keep it that way.
+  `context.py` what the body says about the workspace, the form and the questions, `retry.py` the schedule, `service.py`
+  the logic of a form's webhooks, `destinations.py` the workspace's destinations, `targets.py` where a webhook sends and
+  what signs it, `signing.py` the secret, `checks.py` what both services refuse alike), tables `form_webhooks`,
+  `action_logs`, `webhook_audit_entries` (revision 0024), `workspace_webhook_destinations` (revision 0043), router
+  `controllers/webhooks_router.py`. No creator code: it runs in the backend jobs worker on the **`webhooks` queue**
+  (`deliver_webhook(log_id)`, `webhooks_redefer`, `purge_action_logs`), never the actions executor. `bc_jobs_exec` must
+  stay unable to see or queue it (`jobs/schema.py`, the RLS test in `tests/app/jobs/test_executor_role.py`): any new queue
+  is invisible to it by default, keep it that way.
 - **Never read `host`, `url_sealed` or `secret_sealed` from a stored webhook: ask `WebhookTargets`.** A webhook that uses a
   destination stores only its `destination_id` (its own three are empty); the target is looked up by workspace and id each
   time, so one change holds for every form and a destination of another workspace is never found. No target: nothing is sent.
@@ -1133,6 +1134,8 @@ a destination the workspace's forms share. Docs: `docs/webhooks.md`. Rules to ke
 - Write a stored webhook or destination with the repository's `change(apply)`: it holds the row's lock, so an edit cannot
   undo a rotation or bring a deleted row back. Deleting a destination and starting to use it lock the same row. The one
   exception is `migrate_builtins apply`, which writes the rows it derives from the old actions as a whole.
+- **The signed body only grows at its end.** Receivers read it, so a field that is there keeps its place, name and shape, and
+  the other formats stay byte for byte as they are. `context.py` is never given the answers, and what it cannot read is `null`.
 - The address is sealed (`services/webhooks/sealing.py`, `url_sealed`; only `host` in clear). Only `get_webhook` and
   `get_destination` (the owner-facing detail reads) return it. Otherwise it is opened only to send (the delivery job), to
   check it again before a webhook is switched on or starts to use a destination (`_check_again`), to compare it with an
@@ -1148,7 +1151,8 @@ a destination the workspace's forms share. Docs: `docs/webhooks.md`. Rules to ke
 - A table with sealed values belongs in the auth key rotation (`admin/tasks/impl/authkeys_core.py`, its catalogue and
   `postgres/ensure-admin-roles.sh`), the old secrets (`previous_secrets`) included.
 - Tests: `tests/app/webhooks/` (SSRF matrix `test_guard.py`, delivery, retries, rebinding and erasure
-  `test_delivery.py`, secrets, audit, log, purge, privacy `test_api.py`, roles `test_permissions.py`, replacing a secret
+  `test_delivery.py`, what it says about its form `test_delivery_context.py`, secrets, audit, log, purge, privacy
+  `test_api.py`, roles `test_permissions.py`, replacing a secret
   `test_secrets.py`, the workspace's destinations `test_destinations.py` and `test_destination_storage.py`, a form's webhook
   on one `test_destination_webhooks.py`).
 

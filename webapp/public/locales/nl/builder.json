@@ -954,6 +954,8 @@
       "COUNT_other": "{{count}} vragen worden verstuurd.",
       "ENABLED": "Nieuwe inzendingen naar dit adres versturen",
       "ENABLED_HINT": "Zet dit uit om de webhook te pauzeren zonder hem te verwijderen. Inzendingen die gedaan worden terwijl hij uit staat, worden later niet alsnog verstuurd.",
+      "CONTEXT": "Vermelden waar elke inzending vandaan komt",
+      "CONTEXT_HINT": "Voegt aan elke verzending de werkruimte, het formulier (adres, titel, taal en versie) en de titel en het type van elke verstuurde vraag toe. Zet dit uit als de ontvanger velden weigert die hij niet kent.",
       "ADD": "Webhook toevoegen",
       "SAVE": "Wijzigingen opslaan",
       "CANCEL": "Annuleren",
@@ -1030,6 +1032,7 @@
       "format_locked": "Alleen een webhook in het oude formaat kan worden overgeschakeld naar het ondertekende formaat.",
       "format_has_no_fields": "Deze webhook verstuurt alle vragen. Er valt niets te kiezen.",
       "format_not_signed": "Een Slack- of Discord-webhook heeft geen ondertekeningsgeheim.",
+      "format_has_no_context": "Alleen een webhook in het ondertekende formaat kan vermelden waar een inzending vandaan komt.",
       "invalid_secret": "Gebruik 24 tot 256 letters, cijfers en tekens, zonder spaties of accenten, met minstens 8 verschillende tekens en zonder een kort stuk dat zich herhaalt.",
       "url_or_destination": "Kies een bestemming of vul een adres in.",
       "uses_destination": "Deze webhook gebruikt een bestemming van de werkruimte. Het geheim wijzigt u daar.",
@@ -1118,7 +1121,8 @@
         "previous_secrets": "oud geheim gestopt",
         "condition": "voorwaarde",
         "format": "formaat",
-        "all_questions": "alle vragen"
+        "all_questions": "alle vragen",
+        "send_context": "waar een inzending vandaan komt"
       }
     },
     "DESTINATIONS": {

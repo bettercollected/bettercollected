@@ -189,7 +189,7 @@ describe('adding a webhook', () => {
         createMock.mockReturnValue(ok({ ...hook(), secret: 'whsec_abcdef' }));
         render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
         await addWebhook();
-        await waitFor(() => expect(createMock).toHaveBeenCalledWith({ workspaceId: 'ws1', formId: 'f1', body: { url: 'https://hooks.example.org/in', fields: [{ source: 'name', key: 'name' }], enabled: true, condition: null } }));
+        await waitFor(() => expect(createMock).toHaveBeenCalledWith({ workspaceId: 'ws1', formId: 'f1', body: { url: 'https://hooks.example.org/in', fields: [{ source: 'name', key: 'name' }], enabled: true, condition: null, sendContext: true } }));
         const notice = await screen.findByTestId('webhook-secret-once');
         expect(within(notice).getByLabelText('Signing secret')).toHaveValue('whsec_abcdef');
         expect(notice).toHaveTextContent('shown only once');
@@ -575,6 +575,30 @@ describe('webhooks that came from built-in actions', () => {
         expect(screen.getByTestId('webhook-w1')).toHaveTextContent('1 question sent');
     });
 
+    it('sends where a submission comes from only when the switch was changed, and never for a legacy webhook', async () => {
+        // saved before the switch existed: off
+        hooksState.data = [hook(), legacy()];
+        detailState.data = { ...hook(), url: 'https://hooks.example.org/in' };
+        updateMock.mockReturnValue(ok({ ...hook(), sendContext: true }));
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for hooks.example.org' }));
+        const context = screen.getByRole('switch', { name: 'Say where each submission comes from' });
+        expect(context).not.toBeChecked();
+        expect(context).toHaveAccessibleDescription(/workspace, the form/);
+        fireEvent.click(context);
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+        expect(updateMock.mock.calls[0][0].body).toEqual({ sendContext: true });
+    });
+
+    it('has no context switch for a webhook that sends every question by its format', () => {
+        hooksState.data = [legacy()];
+        detailState.data = { ...legacy(), url: 'https://old.example.org/in' };
+        render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
+        fireEvent.click(screen.getByRole('button', { name: 'Edit the webhook for old.example.org' }));
+        expect(screen.queryByRole('switch', { name: 'Say where each submission comes from' })).not.toBeInTheDocument();
+    });
+
     it('offers the switch to the signed format on a legacy webhook only, and explains it before it does anything', async () => {
         hooksState.data = [hook(), legacy()];
         render(<WebhooksSettings workspaceId="ws1" formId="f1" />, { wrapper });
@@ -694,7 +718,7 @@ describe('a destination of the workspace', () => {
         fireEvent.change(screen.getByLabelText('Address to send to'), { target: { value: 'https://hooks.example.org/in' } });
         fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
         await waitFor(() => expect(createMock).toHaveBeenCalled());
-        expect(createMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/in', fields: [], enabled: true, condition: null });
+        expect(createMock.mock.calls[0][0].body).toEqual({ url: 'https://hooks.example.org/in', fields: [], enabled: true, condition: null, sendContext: true });
     });
 
     it('is not asked about while the workspace has none, but the page that keeps them is linked', () => {
@@ -720,7 +744,7 @@ describe('a destination of the workspace', () => {
         fireEvent.click(screen.getByLabelText('Full name'));
         fireEvent.click(screen.getByRole('button', { name: 'Add webhook' }));
         await waitFor(() => expect(createMock).toHaveBeenCalled());
-        expect(createMock.mock.calls[0][0].body).toEqual({ destinationId: 'd1', fields: [{ source: 'name', key: 'name' }], enabled: true, condition: null });
+        expect(createMock.mock.calls[0][0].body).toEqual({ destinationId: 'd1', fields: [{ source: 'name', key: 'name' }], enabled: true, condition: null, sendContext: true });
         expect(await screen.findByText('The webhook for crm.example.com was saved.')).toBeInTheDocument();
         expect(screen.queryByTestId('webhook-secret-once')).not.toBeInTheDocument();
     });

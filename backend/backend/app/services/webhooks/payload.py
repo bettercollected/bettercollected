@@ -1,10 +1,11 @@
 """The body of a webhook delivery and its signature.
 
-Pure functions. The body holds the mapped questions only (``data``, under the
-key names the form's admin chose) and a few ids; nothing else about the
-response leaves. Built at send time from the decrypted answers, never stored or
-queued. The signature covers the exact bytes sent, bound to the timestamp so a
-captured request cannot be replayed later:
+Pure functions. The body holds the answers to the mapped questions only
+(``data``, under the key names the form's admin chose), a few ids and what
+``context.py`` says about the workspace, the form and those questions; nothing
+else about the response leaves. Built at send time from the decrypted answers,
+never stored or queued. The signature covers the exact bytes sent, bound to the
+timestamp so a captured request cannot be replayed later:
 
     signature = "sha256=" + hex(HMAC_SHA256(secret, timestamp + "." + body))
 
@@ -88,9 +89,12 @@ def serialize(
     submitted_at: Optional[str],
     data: Dict[str, Any],
     source: Optional[str] = None,
+    context: Optional[Dict[str, Any]] = None,
 ) -> bytes:
     """``source``: ``"api"`` for a response an API key made; left out of the
-    body for a respondent's (the key's id and name never leave)."""
+    body for a respondent's (the key's id and name never leave). ``context``:
+    what ``context.py`` says about the delivery. A new field goes to the end, so
+    that the ones before it stay as they are."""
     body = {
         "event": event,
         "delivery_id": delivery_id,
@@ -101,6 +105,16 @@ def serialize(
     }
     if source:
         body["source"] = source
+    encoded = _encoded({**body, **(context or {})})
+    if context and len(encoded) > MAX_BODY_BYTES:
+        # the context never makes a delivery too large to send
+        encoded = _encoded({**body, **context, "questions": None})
+        if len(encoded) > MAX_BODY_BYTES:
+            encoded = _encoded(body)
+    return encoded
+
+
+def _encoded(body: Dict[str, Any]) -> bytes:
     return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 

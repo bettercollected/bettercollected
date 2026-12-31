@@ -58,6 +58,7 @@ from backend.app.services.webhooks.checks import checked_url
 from backend.app.services.webhooks.checks import not_found as _not_found
 from backend.app.services.webhooks.checks import rate_limit
 from backend.app.services.webhooks.checks import refused as _refused
+from backend.app.services.webhooks.context import WebhookContext
 from backend.app.services.webhooks.sealing import seal_url
 from backend.app.services.webhooks.mode import refuse_when_off, webhooks_enabled
 from backend.app.services.webhooks.retry import (  # noqa: F401
@@ -135,6 +136,9 @@ class WebhookDto(_CamelModel):
     # ``envelope`` webhook that sends every question the form has
     format: str = "envelope"
     all_questions: bool = False
+    # ``envelope`` only: each delivery also names the workspace, the form and
+    # the questions it holds
+    send_context: bool = False
     # the secret itself is returned once, by the answer that generated it
     has_secret: bool
     secret_set_at: Optional[dt.datetime] = None
@@ -175,6 +179,8 @@ class WebhookCreateDto(_WhereDto):
     fields: List[FieldDto] = Field(default_factory=list)
     enabled: bool = True
     condition: Optional[ActionCondition] = None
+    # a new receiver is set up for the body with the context
+    send_context: bool = True
 
 
 class WebhookUpdateDto(_WhereDto):
@@ -185,6 +191,7 @@ class WebhookUpdateDto(_WhereDto):
     # the only change a creator can make to the format: from ``legacy_list`` to
     # the signed ``envelope`` (``Literal``: any other value is a 422)
     format: Optional[Literal["envelope"]] = None
+    send_context: Optional[bool] = None
 
 
 class VariableDto(_CamelModel):
@@ -277,6 +284,7 @@ def _webhook_dto(
         condition=document.condition,
         format=document.format,
         all_questions=document.all_questions,
+        send_context=document.send_context,
         has_secret=bool(target and target.secret_sealed),
         secret_set_at=target.secret_set_at if target else None,
         previous_secret_until=(
@@ -383,6 +391,7 @@ class WebhookService:
         self._clock = clock
         # the Slack and Discord messages name the workspace in their link
         self._workspaces = workspace_repo
+        self._context = WebhookContext(workspace_repo, workspace_form_repo)
 
     # ------------------------------------------------------------ status
 
@@ -597,6 +606,7 @@ class WebhookService:
             url_sealed="",
             host="",
             enabled=request.enabled,
+            send_context=request.send_context,
             created_by=str(user.id),
             updated_by=str(user.id),
         )
@@ -755,6 +765,13 @@ class WebhookService:
             condition = action_conditions.checked_condition(
                 await self._form_for_variables(form_id), request.condition
             )
+        if request.send_context and format_ != formats.ENVELOPE:
+            raise _refused(
+                HTTPStatus.UNPROCESSABLE_ENTITY,
+                "format_has_no_context",
+                "Only a webhook in the signed format can say where a delivery "
+                "comes from.",
+            )
         now = self._clock()
         changed: List[str] = []
         generated: List[str] = []
@@ -864,6 +881,19 @@ class WebhookService:
             if request.enabled is not None and request.enabled != stored.enabled:
                 stored.enabled = request.enabled
                 changed.append("enabled")
+            if (
+                request.send_context is not None
+                and request.send_context != stored.send_context
+            ):
+                if request.send_context and stored.format != formats.ENVELOPE:
+                    raise _refused(
+                        HTTPStatus.UNPROCESSABLE_ENTITY,
+                        "format_has_no_context",
+                        "Only a webhook in the signed format can say where a "
+                        "delivery comes from.",
+                    )
+                stored.send_context = request.send_context
+                changed.append("send_context")
             if not changed:
                 # nothing to write: answer with the webhook as it is stored
                 unchanged.append(stored.model_copy(deep=True))
@@ -1282,6 +1312,7 @@ class WebhookService:
             form = await self._forms.get_latest_version_of_form(
                 RecordId(str(log.form_id))
             ) or await self._forms.get_form_document_by_id(str(log.form_id))
+            version = getattr(form, "version", None)
             answers, hidden_fields = {}, None
         else:
             response = await self._responses.workspace_response(
@@ -1296,6 +1327,10 @@ class WebhookService:
                 logger.info("webhook dropped, response gone: delivery={}", log.id)
                 return Outcome("gone")
             form = await self._form_of_response(response)
+            # the version of the form loaded, which is the latest one when the
+            # version the response was given on is gone: the context names the
+            # questions of that form, so it names its version too
+            version = getattr(form, "version", None)
             # the only place answers are decrypted: in memory, for this attempt
             answers, hidden_fields = self._open_answers(log.workspace_id, response)
             response_id = str(response.response_id)
@@ -1329,6 +1364,13 @@ class WebhookService:
                 submitted_at=submitted_at,
                 data=data,
                 source=source,
+                # only for a webhook whose receiver asked for it: a body with
+                # more fields could be refused by one that checks a strict schema
+                context=(
+                    await self._context.of(hook, form, version, mapping)
+                    if hook.send_context
+                    else None
+                ),
             )
             del data
         else:
