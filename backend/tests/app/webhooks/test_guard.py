@@ -145,6 +145,9 @@ async def test_an_address_is_normalised_to_one_ascii_form(answers):
         "https://xn--i-7iq.example/hook": "https://xn--i-7iq.example/hook",
         # fullwidth letters and the ideographic full stop fold to plain ASCII
         "https://ｅxample。org/hook": "https://example.org/hook",
+        # a trailing full stop is dropped in either form
+        "https://example.org./hook": "https://example.org/hook",
+        "https://example.org。/hook": "https://example.org/hook",
         # a zero-width space inside a label is dropped by nameprep
         "https://ex​ample.org/hook": "https://example.org/hook",
     }
